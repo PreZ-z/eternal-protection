@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Studio — Eternal Protection</title>
+<meta name="description" content="Seal your Luau in the Eternal Studio. Choose Lite or Standard and download a self-contained protected build." />
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body class="page-studio">
+<div class="aurora aurora-studio" aria-hidden="true"></div>
+
+<header class="nav nav-studio" id="nav">
+  <a class="nav-brand" href="index.html" aria-label="Eternal Protection home">
+    <img src="assets/mark.svg" alt="" width="34" height="34" />
+    <span class="nav-brand-text"><strong>ETERNAL</strong><em>PROTECTION</em></span>
+  </a>
+  <nav class="nav-links" aria-label="Primary">
+    <a href="index.html#features">Protection</a>
+    <a href="index.html#how">How it works</a>
+    <a href="studio.html" class="is-active">Studio</a>
+    <a href="index.html#faq">FAQ</a>
+  </nav>
+  <a href="index.html" class="btn btn-ghost nav-cta">Back to home</a>
+</header>
+
+<main class="studio-app">
+  <div class="studio-app-head">
+    <div>
+      <span class="eyebrow"><span class="dot"></span>ETERNAL&nbsp;//&nbsp;STUDIO</span>
+      <h1>Seal a script</h1>
+      <p class="studio-sub">Paste Luau, pick a tier, and let Eternal produce a protected build.</p>
+    </div>
+    <div class="mode-switch mode-switch-lg" role="tablist" aria-label="Protection tier">
+      <button class="mode active" data-mode="lite" role="tab" type="button">Lite</button>
+      <button class="mode" data-mode="standard" role="tab" type="button">Standard</button>
+    </div>
+  </div>
+
+  <div class="studio studio-page">
+    <div class="studio-panel studio-in">
+      <div class="panel-head">
+        <span class="panel-label">SOURCE</span>
+        <span class="hint" id="mode-hint">Lite — fast, lightweight sealing for everyday releases.</span>
+      </div>
+      <textarea id="source" spellcheck="false" placeholder="-- paste your Luau here">local function greet(name)
+    print("hello, " .. name)
+end
+
+greet("world")
+</textarea>
+      <div class="panel-foot">
+        <span class="hint" id="src-meta"></span>
+        <button id="seal" class="btn btn-primary" type="button">Seal with Eternal</button>
+      </div>
+    </div>
+    <div class="studio-panel studio-out">
+      <div class="panel-head">
+        <span class="panel-label">PROTECTED OUTPUT</span>
+        <span class="out-size" id="out-size"></span>
+      </div>
+      <pre class="output" id="output"><span class="output-empty">Your sealed build will appear here.</span></pre>
+      <div class="panel-foot">
+        <span class="hint" id="status"></span>
+        <div class="out-actions">
+          <button id="copy" class="btn btn-ghost" type="button" disabled>Copy</button>
+          <button id="download" class="btn btn-ghost" type="button" disabled>Download .lua</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer class="footer footer-studio">
+  <div class="footer-brand">
+    <a class="nav-brand" href="index.html">
+      <img src="assets/mark.svg" alt="" width="28" height="28" />
+      <span class="nav-brand-text"><strong>ETERNAL</strong><em>PROTECTION</em></span>
+    </a>
+  </div>
+  <span class="footer-copy">© <span id="year"></span> Eternal Protection · Studio</span>
+</footer>
+
+<script src="studio.js"></script>
+</body>
+</html>
