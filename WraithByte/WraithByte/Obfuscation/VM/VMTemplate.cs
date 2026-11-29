@@ -467,21 +467,40 @@ local function VMDecryptor(b32, ip, ma, rg, sm, st, tb, ty)
     local charFn = st.char;
     local concatFn = tb.concat;
     local floorFn = ma.floor;
+    -- Per-build XorShift32 LRL triplet
+    local XS_A = __WB_XS_SH1__;
+    local XS_B = __WB_XS_SH2__;
+    local XS_C = __WB_XS_SH3__;
+    -- Per-build LCG parameters
+    local LCGA_MUL = __WB_LCG_A_MUL__;
+    local LCGA_INC = __WB_LCG_A_INC__;
+    local LCGB_MUL = __WB_LCG_B_MUL__;
+    local LCGB_INC = __WB_LCG_B_INC__;
+    -- Per-build state init constants
+    local SI_A = __WB_SI_A__;
+    local SI_B = __WB_SI_B__;
+    local SI_C = __WB_SI_C__;
+    -- Per-build FNV secondary constant
+    local FNV2 = __WB_FNV2__;
+    -- Per-build key byte divisors for modes 0-7
+    local KD = { __WB_KD0__, __WB_KD1__, __WB_KD2__, __WB_KD3__, __WB_KD4__, __WB_KD5__, __WB_KD6__, __WB_KD7__ };
 
     local function xs32(x)
         if x == 0 then x = 1; end;
-        x = bxorFn(x, BitLSHIFT(x, 5));
-        x = bxorFn(x, BitLSHIFT(x, 13));
-        x = bxorFn(x, BitRSHIFT(x, 17));
+        x = bxorFn(x, BitLSHIFT(x, XS_A));
+        x = bxorFn(x, BitRSHIFT(x, XS_B));
+        x = bxorFn(x, BitLSHIFT(x, XS_C));
         return u32(x);
     end;
 
+    local function lcgA(x) return u32(mul32(x, LCGA_MUL) + LCGA_INC); end;
+    local function lcgB(x) return u32(mul32(x, LCGB_MUL) + LCGB_INC); end;
+
     return function(chunkId, constIdx, cipher, flags, extraSalt)
         local n = #cipher;
-        if n == 0 then
-            return '';
-        end;
-        local modeBits = floorFn(flags / 32) % 4;
+        if n == 0 then return ''; end;
+        -- Bits 5-7 select one of 8 cipher modes
+        local modeBits = floorFn(flags / 32) % 8;
         local fnv = FNV_OFFSET;
         fnv = mul32(bxorFn(fnv, u32(chunkId)), FNV_PRIME);
         fnv = mul32(bxorFn(fnv, u32(constIdx)), FNV_PRIME);
@@ -489,31 +508,34 @@ local function VMDecryptor(b32, ip, ma, rg, sm, st, tb, ty)
         fnv = mul32(bxorFn(fnv, u32(extraSalt)), FNV_PRIME);
         fnv = mul32(bxorFn(fnv, u32(flags)), FNV_PRIME);
 
-        local baseState = u32(mul32(u32(chunkId), 1103515245) + mul32(u32(constIdx), 12345) + u32(BUILD_SEED) + u32(extraSalt));
+        local baseState = u32(mul32(u32(chunkId), SI_A) + mul32(u32(constIdx), SI_B) + mul32(u32(BUILD_SEED), SI_C) + u32(extraSalt));
         local state = bxorFn(baseState, fnv);
-        if state == 0 then
-            state = 1;
-        end;
+        if state == 0 then state = 1; end;
 
+        local kd = KD[modeBits + 1];
         local out = {};
         for i = 1, n do
             state = bxorFn(state, fnv);
-            local keyByte;
             if modeBits == 0 then
                 state = xs32(state);
-                keyByte = floorFn(state / 16777216) % 256;
             elseif modeBits == 1 then
-                state = lcg(state, 1664525, 1013904223);
-                keyByte = floorFn(state / 65536) % 256;
+                state = lcgA(state);
             elseif modeBits == 2 then
-                state = lcg(state, 22695477, 1);
-                state = xs32(state);
-                keyByte = floorFn(state / 16) % 256;
-            else
+                state = lcgB(state);
+            elseif modeBits == 3 then
+                state = xs32(lcgA(state));
+            elseif modeBits == 4 then
+                state = xs32(lcgB(state));
+            elseif modeBits == 5 then
                 state = xs32(xs32(state));
-                keyByte = floorFn(state / 256) % 256;
+            elseif modeBits == 6 then
+                state = lcgB(lcgA(state));
+            else
+                state = xs32(lcgA(xs32(state)));
             end;
+            local keyByte = floorFn(state / kd) % 256;
             fnv = mul32(bxorFn(fnv, u32(keyByte + i)), FNV_PRIME);
+            fnv = bxorFn(fnv, FNV2);
             out[i] = bxorFn(byteFn(cipher, i), keyByte);
         end;
 

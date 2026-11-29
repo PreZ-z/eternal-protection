@@ -138,7 +138,7 @@ local GetXOR = _bx_ or function(a,b)
     return c
 end
 
-local DecryptStringForm = function(fVariable, input, TableLen)
+local DecryptStringForm = function(fVariable, input, TableLen, pm, pa)
 	local cache = __WB_CACHE_GLOBAL__;
 	local cached = cache[input];
 	if cached then
@@ -150,7 +150,7 @@ local DecryptStringForm = function(fVariable, input, TableLen)
 	for g = 1, #input do
 		local x = (g - 1) % TableLen + 1;
 		local k = b_fn(fVariable, x);
-		local posTerm = (g * 7 + 13) % 256;
+		local posTerm = (g * pm + pa) % 256;
 		parts[g] = c_fn(GetXOR(GetXOR(b_fn(input, g), k), posTerm));
 	end;
 	local res = table.concat(parts);
@@ -168,7 +168,7 @@ local Strings_Table = setmetatable({{}}, {{
 		if cached then return cached end;
 		local enc = RawStrings_Table[idx];
 		if enc then
-			local val = DecryptStringForm(DecryptKey, enc, KeyLength);
+			local val = DecryptStringForm(DecryptKey, enc, KeyLength, {encResult.PosMul}, {encResult.PosAdd});
 			RawStrings_Table[idx] = nil;
 			decCache[idx] = val;
 			return val;

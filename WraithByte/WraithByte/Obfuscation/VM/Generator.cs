@@ -337,7 +337,7 @@ namespace WraithByte.Obfuscation.VM
             dispatchTree = OpTokenRegex.Replace(dispatchTree, m => opTokenMap[m.Value]);
 
             var vm = _context.VmVarNames;
-            var tokenMap = new Dictionary<string, string>(48, StringComparer.Ordinal)
+            var tokenMap = new Dictionary<string, string>(80, StringComparer.Ordinal)
             {
                 ["__WB_BYTECODE__"] = encodedBytecode,
                 ["__WB_DISPATCH_TREE__"] = dispatchTree,
@@ -351,6 +351,30 @@ namespace WraithByte.Obfuscation.VM
                 ["__WB_CONST_BOX_MAGIC__"] = ((_context.BuildSeed & 0x1FFFFFFFu) | 0x20000000u).ToString(),
                 ["__WB_FNV_OFFSET__"] = _context.FnvOffset.ToString(),
                 ["__WB_FNV_PRIME__"] = _context.FnvPrime.ToString(),
+                // Per-build XorShift32 LRL triplet
+                ["__WB_XS_SH1__"]    = _context.XsShifts[0].ToString(),
+                ["__WB_XS_SH2__"]    = _context.XsShifts[1].ToString(),
+                ["__WB_XS_SH3__"]    = _context.XsShifts[2].ToString(),
+                // Per-build LCG parameters
+                ["__WB_LCG_A_MUL__"] = _context.LcgAMul.ToString(),
+                ["__WB_LCG_A_INC__"] = _context.LcgAInc.ToString(),
+                ["__WB_LCG_B_MUL__"] = _context.LcgBMul.ToString(),
+                ["__WB_LCG_B_INC__"] = _context.LcgBInc.ToString(),
+                // Per-build state init constants
+                ["__WB_SI_A__"]      = _context.StateInitA.ToString(),
+                ["__WB_SI_B__"]      = _context.StateInitB.ToString(),
+                ["__WB_SI_C__"]      = _context.StateInitC.ToString(),
+                // Per-build FNV secondary constant
+                ["__WB_FNV2__"]      = _context.FnvSecondary.ToString(),
+                // Per-build key byte divisors for modes 0-7
+                ["__WB_KD0__"]       = _context.KeyByteDivs[0].ToString(),
+                ["__WB_KD1__"]       = _context.KeyByteDivs[1].ToString(),
+                ["__WB_KD2__"]       = _context.KeyByteDivs[2].ToString(),
+                ["__WB_KD3__"]       = _context.KeyByteDivs[3].ToString(),
+                ["__WB_KD4__"]       = _context.KeyByteDivs[4].ToString(),
+                ["__WB_KD5__"]       = _context.KeyByteDivs[5].ToString(),
+                ["__WB_KD6__"]       = _context.KeyByteDivs[6].ToString(),
+                ["__WB_KD7__"]       = _context.KeyByteDivs[7].ToString(),
                 ["__WB_CX_MUL__"] = _context.CxMul.ToString(),
                 ["__WB_CX_ADD__"] = _context.CxAdd.ToString(),
                 ["__WB_CX_RESET__"] = _context.CxReset.ToString(),
@@ -390,7 +414,7 @@ namespace WraithByte.Obfuscation.VM
             RegexOptions.Compiled);
 
         private static readonly Regex TemplateTokenRegex = new(
-            @"__WB_(?:BYTECODE|DISPATCH_TREE|UNPACK_PATH|TOKEN_PATH|BUILD_SEED|LCG_PARAMS|WIDE_KIND|MAIN_SALT|MAIN_BASE|CONST_BOX_MAGIC|FNV_OFFSET|FNV_PRIME|CX_MUL|CX_ADD|CX_RESET|PERM_TABLE)__|__V_(?:STK|IP|TOP|PC|ENUM|CONST|LUVS|CENUM|CA|CB|CC|CBX|CE|CF|CDATA)__|OP_(?:ENUM|Data|Bx|A|B|C|E|F)",
+            @"__WB_(?:BYTECODE|DISPATCH_TREE|UNPACK_PATH|TOKEN_PATH|BUILD_SEED|LCG_PARAMS|WIDE_KIND|MAIN_SALT|MAIN_BASE|CONST_BOX_MAGIC|FNV_OFFSET|FNV_PRIME|XS_SH1|XS_SH2|XS_SH3|LCG_A_MUL|LCG_A_INC|LCG_B_MUL|LCG_B_INC|SI_A|SI_B|SI_C|FNV2|KD[0-7]|CX_MUL|CX_ADD|CX_RESET|PERM_TABLE)__|__V_(?:STK|IP|TOP|PC|ENUM|CONST|LUVS|CENUM|CA|CB|CC|CBX|CE|CF|CDATA)__|OP_(?:ENUM|Data|Bx|A|B|C|E|F)",
             RegexOptions.Compiled);
 
         private sealed class OpDecoyVirtual : VOpcode
