@@ -75,6 +75,20 @@ namespace WraithByte.Obfuscation.VM
 
             ATList.UpdateMappings();
 
+            // DEBUG: verify required globals exist
+            var missing = new System.Text.StringBuilder();
+            string[] required = { "__WB_GLOBAL_FOR_ENVIRONMENT__", "__WB_CACHE_GLOBAL__", "__WB_GLOBAL_FOR_PERSISTENT_STACKS__" };
+            foreach (var g in required)
+            {
+                bool found = ATList.Instructions.Any(x =>
+                    x.OpCode is Opcode.GetGlobal &&
+                    x.B < ATList.Constants.Count &&
+                    ATList.Constants[x.B].Data is string s && s == g);
+                if (!found) missing.Append(g + " ");
+            }
+            if (missing.Length > 0)
+                throw new Exception($"DEBUG: missing GetGlobal for: {missing}| constants({ATList.Constants.Count}): {string.Join(",", ATList.Constants.Take(5).Select(c => c.Data?.ToString() ?? "nil"))} | getglobals: {string.Join(",", ATList.Instructions.Where(x => x.OpCode is Opcode.GetGlobal).Select(x => $"B={x.B}"))}");
+
             return ATList;
         }
 
