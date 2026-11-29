@@ -65,8 +65,7 @@ namespace WraithByte.Obfuscation.VM
         public Chunk GetChunkRepresentation(string input)
         {
 
-            var des = new Deserializer(LuaCompiler.Compile(input));
-            var ATList = des.DecodeFile();
+            var ATList = Lua51Compiler.CompileToChunk(input);
 
             ATList.Instructions.Remove(ATList.Instructions.Last());
 
