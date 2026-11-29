@@ -75,22 +75,6 @@ namespace WraithByte.Obfuscation.VM
 
             ATList.UpdateMappings();
 
-            // DEBUG: verify required globals and JMP -1 exist
-            var missing = new System.Text.StringBuilder();
-            string[] required = { "__WB_GLOBAL_FOR_ENVIRONMENT__", "__WB_CACHE_GLOBAL__", "__WB_GLOBAL_FOR_PERSISTENT_STACKS__", "__WB_GLOBAL_FOR_PROTOTYPE_ID__", "__WB_GLOBAL_FOR_THE_STACK__", "__WB_GLOBAL_FOR_INSTRUCTIONS__", "__WB_GLOBAL_FOR_CONSTANTS__", "__WB_GLOBAL_FOR_CODE_AND_PERM__", "__WB_GLOBAL_FOR_VM_INTERNAL__", "__WB_GLOBAL_FOR_VM_DECRYPTOR__" };
-            foreach (var g in required)
-            {
-                bool found = ATList.Instructions.Any(x =>
-                    x.OpCode is Opcode.GetGlobal &&
-                    x.B < ATList.Constants.Count &&
-                    ATList.Constants[x.B].Data is string s && s == g);
-                if (!found) missing.Append(g + " ");
-            }
-            bool hasJmpMinus1 = ATList.Instructions.Any(x => x.OpCode is Opcode.Jmp && x.B == -1);
-            if (!hasJmpMinus1) missing.Append("JMP_B=-1 ");
-            if (missing.Length > 0)
-                throw new Exception($"DEBUG missing: {missing}| insts={ATList.Instructions.Count} consts={ATList.Constants.Count} jmps={string.Join(",", ATList.Instructions.Where(x => x.OpCode is Opcode.Jmp).Select(x => $"B={x.B}"))}");
-
             return ATList;
         }
 
