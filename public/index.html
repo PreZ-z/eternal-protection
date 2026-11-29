@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Eternal Protection — Luau obfuscation that endures</title>
+<meta name="description" content="Eternal Protection hardens your Luau against analysis. Per-build virtual machines, encrypted constants, runtime integrity. Ship with confidence." />
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="aurora" aria-hidden="true"></div>
+<div class="grid-overlay" aria-hidden="true"></div>
+
+<header class="nav" id="nav">
+  <a class="nav-brand" href="index.html" aria-label="Eternal Protection home">
+    <img src="assets/mark.svg" alt="" width="34" height="34" />
+    <span class="nav-brand-text"><strong>ETERNAL</strong><em>PROTECTION</em></span>
+  </a>
+  <nav class="nav-links" aria-label="Primary">
+    <a href="#features">Protection</a>
+    <a href="#how">How it works</a>
+    <a href="studio.html">Studio</a>
+    <a href="#faq">FAQ</a>
+  </nav>
+  <a href="studio.html" class="btn btn-primary nav-cta">Start obfuscating</a>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="hero-inner">
+      <div class="hero-copy reveal">
+        <span class="eyebrow"><span class="dot"></span>ETERNAL&nbsp;//&nbsp;LUAU&nbsp;PROTECTION&nbsp;SUITE</span>
+        <h1>Protection that<br><span class="grad">outlives</span> the crack.</h1>
+        <p class="lede">Every build compiles into its own Eternal VM, sealed with encrypted constants and runtime integrity. Your logic ships as something no one can simply read back.</p>
+        <div class="hero-actions">
+          <a href="studio.html" class="btn btn-primary">Start obfuscating</a>
+          <a href="#features" class="btn btn-ghost">See the protection</a>
+        </div>
+        <div class="hero-stats">
+          <div><strong>2</strong><span>protection tiers</span></div>
+          <div><strong>100</strong><span>% self-contained output</span></div>
+          <div><strong>&lt;1s</strong><span>typical build</span></div>
+        </div>
+      </div>
+      <div class="hero-visual reveal">
+        <div class="code-card">
+          <div class="code-card-head">
+            <span class="tl-dot"></span><span class="tl-dot"></span><span class="tl-dot"></span>
+            <span class="code-tag">eternal&nbsp;·&nbsp;standard</span>
+          </div>
+          <pre class="code-body"><code id="hero-code"></code></pre>
+          <div class="scanline" aria-hidden="true"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="section">
+    <div class="section-head reveal">
+      <span class="eyebrow">CAPABILITIES</span>
+      <h2>Layers between your code and everyone else</h2>
+      <p>Engineered for Luau at the runtime level, not bolted on after the fact. Every tier holds where it matters.</p>
+    </div>
+    <div class="feature-grid">
+      <article class="feature reveal"><div class="f-ico" data-i="vm"></div><h3>Eternal VM</h3><p>Your script compiles into a virtual machine rebuilt from scratch on every build. Solve one and you have learned nothing about the next.</p></article>
+      <article class="feature reveal"><div class="f-ico" data-i="cipher"></div><h3>Eternal Cipher</h3><p>Strings, numbers and constants are sealed per build. Nothing readable ever reaches the shipped file.</p></article>
+      <article class="feature reveal"><div class="f-ico" data-i="shield"></div><h3>Eternal Shield</h3><p>The build inspects itself as it runs. Alter a single byte and it resolves to noise instead of your logic.</p></article>
+      <article class="feature reveal"><div class="f-ico" data-i="poly"></div><h3>Polymorphic Core</h3><p>Structure, layout and dispatch shift between builds, so analysis of one output never transfers to another.</p></article>
+      <article class="feature reveal"><div class="f-ico" data-i="lock"></div><h3>Runtime Lock</h3><p>Execution is verified before your logic ever runs. Tracers, hooks and dumps meet decoys, not the payload.</p></article>
+      <article class="feature reveal"><div class="f-ico" data-i="bolt"></div><h3>Instant Builds</h3><p>A tuned pipeline seals a full script in moments, so shipping an update never means waiting around.</p></article>
+    </div>
+  </section>
+
+  <section id="how" class="section">
+    <div class="section-head reveal">
+      <span class="eyebrow">THE FLOW</span>
+      <h2>From source to sealed output</h2>
+      <p>A simplified view of how Eternal turns readable Luau into protected execution.</p>
+    </div>
+    <div class="steps">
+      <div class="step reveal"><span class="step-n">01</span><h3>Paste your source</h3><p>Drop a Luau script into the Studio or hand it to the API. Nothing about your logic needs to change.</p></div>
+      <div class="step reveal"><span class="step-n">02</span><h3>Choose a tier</h3><p>Pick Lite or Standard. Each tier dials the Eternal VM and Cipher to the weight your release needs.</p></div>
+      <div class="step reveal"><span class="step-n">03</span><h3>Eternal seals it</h3><p>The pipeline compiles, encrypts and binds your code into a single self-contained build in moments.</p></div>
+      <div class="step reveal"><span class="step-n">04</span><h3>Ship and test</h3><p>Download the protected file, run it in your target environment, and release knowing it holds.</p></div>
+    </div>
+  </section>
+
+  <section id="faq" class="section">
+    <div class="section-head reveal">
+      <span class="eyebrow">BEFORE YOU ASK</span>
+      <h2>Questions, answered</h2>
+    </div>
+    <div class="faq">
+      <details class="reveal"><summary>Does my script still run the same?<span class="chev"></span></summary><p>Yes. Eternal changes how your code is represented, not what it does. The sealed build behaves like your original, applied entirely at build time.</p></details>
+      <details class="reveal"><summary>What is the difference between the tiers?<span class="chev"></span></summary><p>Lite is fast and light for everyday releases. Standard adds deeper sealing for public scripts and applies the full Eternal VM and Cipher for your most valuable work.</p></details>
+      <details class="reveal"><summary>Will the protected file be slower?<span class="chev"></span></summary><p>Protection adds some runtime cost, and the pipeline is tuned to keep it light. We recommend testing the full build in your target environment, including callbacks and longer sessions.</p></details>
+      <details class="reveal"><summary>Is my output self-contained?<span class="chev"></span></summary><p>Every build ships as a single self-contained file with nothing readable left inside. Drop it in and run it.</p></details>
+      <details class="reveal"><summary>What if a build leaks?<span class="chev"></span></summary><p>Runtime integrity means an altered or mismatched file resolves to noise rather than your logic, so a tampered copy is dead weight.</p></details>
+    </div>
+  </section>
+
+  <section class="cta-band reveal">
+    <div class="cta-inner">
+      <h2>Make your code <span class="grad">eternal.</span></h2>
+      <p>Open the Studio, seal your first script, and see what ships out the other side.</p>
+      <a href="studio.html" class="btn btn-primary btn-lg">Start obfuscating</a>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="footer-brand">
+    <a class="nav-brand" href="index.html">
+      <img src="assets/mark.svg" alt="" width="30" height="30" />
+      <span class="nav-brand-text"><strong>ETERNAL</strong><em>PROTECTION</em></span>
+    </a>
+  </div>
+  <p class="footer-note">Luau protection that endures. Built for scripters who ship.</p>
+  <div class="footer-links">
+    <a href="#features">Protection</a>
+    <a href="#how">How it works</a>
+    <a href="studio.html">Studio</a>
+    <a href="#faq">FAQ</a>
+  </div>
+  <span class="footer-copy">© <span id="year"></span> Eternal Protection</span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
