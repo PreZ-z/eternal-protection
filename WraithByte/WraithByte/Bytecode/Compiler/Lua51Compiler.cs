@@ -1267,7 +1267,7 @@ namespace WraithByte.Compiler
                     {
                         // { key = value } style field
                         FlushSetList(hint, ref batchStart, ref batchCount, ref batchRegBase, ref arrayIdx);
-                        var kc = GetConst(ConstantType.String, ikv.Identifier.Name);
+                        var kc = GetConst(ConstantType.String, ikv.Identifier.Text);
                         int vr = CompileExprForReg(ikv.Value);
                         var si = Emit(Opcode.SetTable, hint, vr, 0);
                         si.KCReference = kc;
