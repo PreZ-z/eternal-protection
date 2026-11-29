@@ -1,0 +1,46 @@
+name: Build Blazor WASM
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ccr-0bd693da-up9gr7]
+    paths-ignore:
+      - 'public/**'
+      - '.github/**'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0'
+
+      - name: Publish Blazor WASM
+        run: |
+          dotnet publish WraithByte/WraithByte.Wasm/WraithByte.Wasm.csproj \
+            -c Release --nologo -o /tmp/wasm_out
+
+      - name: Copy output to public/
+        run: |
+          rm -rf public
+          mkdir -p public
+          # Blazor WASM standalone publishes web files under wwwroot/
+          if [ -d /tmp/wasm_out/wwwroot ]; then
+            cp -r /tmp/wasm_out/wwwroot/. public/
+          else
+            cp -r /tmp/wasm_out/. public/
+          fi
+
+      - name: Commit public/
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add public/
+          git diff --cached --quiet || git commit -m "ci: build WASM output [skip ci]"
+          git push
