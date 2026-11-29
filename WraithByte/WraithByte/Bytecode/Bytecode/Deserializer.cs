@@ -80,7 +80,7 @@ namespace WraithByte.Bytecode
             _stream.Read(bytes, 0, size);
 
             if (factorEndianness && (_bigEndian == BitConverter.IsLittleEndian))
-                bytes = bytes.Reverse().ToArray();
+                Array.Reverse(bytes);
 
             return bytes;
         }
