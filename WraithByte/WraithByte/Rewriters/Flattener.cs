@@ -30,9 +30,12 @@ internal class Flattener : LuaSyntaxRewriter
         var collectedLocalNames = new List<LocalDeclarationNameSyntax>();
         var seenLocals = new HashSet<string>(StringComparer.Ordinal);
 
-        for (int chunkStart = 0; chunkStart < mainStatements.Count; chunkStart += 4)
+        int chunkStart = 0;
+        while (chunkStart < mainStatements.Count)
         {
-            int chunkLen = Math.Min(4, mainStatements.Count - chunkStart);
+            // Random chunk size 2-8 — varies per chunk per build
+            int chunkSize = Random.Shared.Next(2, 9);
+            int chunkLen = Math.Min(chunkSize, mainStatements.Count - chunkStart);
             bool hasBreak = false;
             for (int k = 0; k < chunkLen; k++)
             {
@@ -47,6 +50,7 @@ internal class Flattener : LuaSyntaxRewriter
             {
                 for (int k = 0; k < chunkLen; k++)
                     newBody.Add(mainStatements[chunkStart + k]);
+                chunkStart += chunkLen;
                 continue;
             }
 
@@ -146,6 +150,7 @@ internal class Flattener : LuaSyntaxRewriter
             newBody.Add(biDecl);
             newBody.Add(stateDecl);
             newBody.Add(repeatUntil);
+            chunkStart += chunkLen;
         }
 
         if (collectedLocalNames.Count > 0)

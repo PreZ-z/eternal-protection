@@ -196,7 +196,7 @@ public static class GenericFlattener
         public override SyntaxNode VisitStatementList(StatementListSyntax node)
         {
             var updated = VisitList(node.Statements);
-            if (updated.Count >= 7)
+            if (updated.Count >= 4)
                 return node.Update(CreateStepCFlow(updated).Statements);
 
             return node.Update(updated);

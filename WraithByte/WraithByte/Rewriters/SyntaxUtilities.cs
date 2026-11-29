@@ -359,8 +359,9 @@ public static class SyntaxUtilities
             coreExpr = BinaryExpression(SyntaxKind.SubtractExpression, biAccess, Token(SyntaxKind.MinusToken), modExpr);
         }
 
-        ExpressionSyntax nextExpr = Random.Shared.Next(3) switch
+        ExpressionSyntax nextExpr = Random.Shared.Next(5) switch
         {
+            // (entName * 2) % 2 == 0 always → adds 0
             0 => BinaryExpression(
                 SyntaxKind.AddExpression,
                 coreExpr,
@@ -370,12 +371,26 @@ public static class SyntaxUtilities
                     ParenBin(SyntaxKind.MultiplyExpression, IdentifierName(entName), SyntaxKind.StarToken, IntLit(2)),
                     SyntaxKind.PercentToken,
                     IntLit(2))),
+            // entName - entName == 0 always → adds 0
             1 => BinaryExpression(
                 SyntaxKind.AddExpression,
                 coreExpr,
                 Token(SyntaxKind.PlusToken),
                 ParenBin(SyntaxKind.SubtractExpression, IdentifierName(entName), SyntaxKind.MinusToken, IdentifierName(entName))),
-            _ => coreExpr
+            // plain core
+            2 => coreExpr,
+            // entName * 0 == 0 always → adds 0
+            3 => BinaryExpression(
+                SyntaxKind.AddExpression,
+                coreExpr,
+                Token(SyntaxKind.PlusToken),
+                ParenBin(SyntaxKind.MultiplyExpression, IdentifierName(entName), SyntaxKind.StarToken, IntLit(0))),
+            // (enumName % 1) == 0 always → adds 0
+            _ => BinaryExpression(
+                SyntaxKind.SubtractExpression,
+                coreExpr,
+                Token(SyntaxKind.MinusToken),
+                ParenBin(SyntaxKind.ModuloExpression, IdentifierName(enumName), SyntaxKind.PercentToken, IntLit(1)))
         };
 
         var mainAssign = BuildPairAssignment(enumName, entName, nextExpr, BuildEntropyExpr(entName, enumName, subtract: false));
@@ -384,8 +399,9 @@ public static class SyntaxUtilities
 
         int targetDecoyKey = decoyKeys[Random.Shared.Next(decoyKeys.Count)];
         var enumId = IdentifierName(enumName);
-        ExpressionSyntax lhsModulo = Random.Shared.Next(5) switch
+        ExpressionSyntax lhsModulo = Random.Shared.Next(7) switch
         {
+            // (n²+n) % 2 → n(n+1) always even
             0 => ParenBin(
                 SyntaxKind.ModuloExpression,
                 ParenBin(
@@ -395,6 +411,7 @@ public static class SyntaxUtilities
                     enumId),
                 SyntaxKind.PercentToken,
                 IntLit(2)),
+            // (n²-n) % 2 → n(n-1) always even
             1 => ParenBin(
                 SyntaxKind.ModuloExpression,
                 ParenBin(
@@ -404,6 +421,7 @@ public static class SyntaxUtilities
                     enumId),
                 SyntaxKind.PercentToken,
                 IntLit(2)),
+            // n*(n+1) % 2 → consecutive product always even
             2 => ParenBin(
                 SyntaxKind.ModuloExpression,
                 ParenBin(
@@ -413,16 +431,38 @@ public static class SyntaxUtilities
                     ParenBin(SyntaxKind.AddExpression, enumId, SyntaxKind.PlusToken, IntLit(1))),
                 SyntaxKind.PercentToken,
                 IntLit(2)),
+            // n*4 % 2 → always even
             3 => ParenBin(
                 SyntaxKind.ModuloExpression,
                 ParenBin(SyntaxKind.MultiplyExpression, enumId, SyntaxKind.StarToken, IntLit(4)),
                 SyntaxKind.PercentToken,
                 IntLit(2)),
-            _ => ParenBin(
+            // n*6 % 3 → always divisible by 3
+            4 => ParenBin(
                 SyntaxKind.ModuloExpression,
                 ParenBin(SyntaxKind.MultiplyExpression, enumId, SyntaxKind.StarToken, IntLit(6)),
                 SyntaxKind.PercentToken,
-                IntLit(3))
+                IntLit(3)),
+            // (n³-n) % 3 → Fermat: n³≡n (mod 3) always
+            5 => ParenBin(
+                SyntaxKind.ModuloExpression,
+                ParenBin(
+                    SyntaxKind.SubtractExpression,
+                    ParenBin(
+                        SyntaxKind.MultiplyExpression,
+                        ParenBin(SyntaxKind.MultiplyExpression, enumId, SyntaxKind.StarToken, enumId),
+                        SyntaxKind.StarToken,
+                        enumId),
+                    SyntaxKind.MinusToken,
+                    enumId),
+                SyntaxKind.PercentToken,
+                IntLit(3)),
+            // n*2 % 2 → always 0
+            _ => ParenBin(
+                SyntaxKind.ModuloExpression,
+                ParenBin(SyntaxKind.MultiplyExpression, enumId, SyntaxKind.StarToken, IntLit(2)),
+                SyntaxKind.PercentToken,
+                IntLit(2))
         };
         var predicate = ParenBin(SyntaxKind.EqualsExpression, lhsModulo, SyntaxKind.EqualsEqualsToken, IntLit(0));
         var decoyAssign = BuildPairAssignment(enumName, entName, IntLit(targetDecoyKey), BuildEntropyExpr(entName, enumName, subtract: true));
