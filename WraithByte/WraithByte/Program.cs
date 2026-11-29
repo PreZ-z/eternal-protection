@@ -185,7 +185,7 @@ local Strings_Table = setmetatable({{}}, {{
                 var FINAL = finalHeader + strRewrite.rewrittenSource;
                 File.WriteAllText(workingFile, FINAL);
 
-                var headChunk = new Deserializer(LuaCompiler.Compile(FINAL)).DecodeFile();
+                var headChunk = Lua51Compiler.CompileToChunk(FINAL);
                 var allInstructions = new List<Instruction>();
                 var allPrototypes = new HashSet<Chunk>();
                 var prototypeId = 0;
