@@ -1,24 +1,39 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WraithByte — Building...</title>
-<style>
-  body{background:#08080e;color:#a78bfa;font-family:monospace;display:flex;
-       align-items:center;justify-content:center;min-height:100vh;text-align:center}
-  h1{font-size:26px;margin-bottom:12px}
-  p{color:#64748b;font-size:13px;line-height:1.8}
-  .dot{animation:blink 1s step-end infinite}
-  @keyframes blink{50%{opacity:0}}
-</style>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WraithByte — Lua Obfuscator</title>
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <base href="/" />
 </head>
 <body>
-<div>
-  <h1>💀 WraithByte</h1>
-  <p>İlk build çalışıyor<span class="dot">...</span></p>
-  <p>GitHub Actions, obfuscator'ı WebAssembly'e derliyor.<br>
-     Birkaç dakika sonra bu sayfayı yenile.</p>
-</div>
+    <div id="app">
+        <div style="display:flex;align-items:center;justify-content:center;min-height:100vh;background:#08080e;color:#a78bfa;font-family:monospace;font-size:14px;letter-spacing:0.05em;">
+            Loading WraithByte...
+        </div>
+    </div>
+
+    <script>
+        window.downloadFile = function(filename, content) {
+            const blob = new Blob([content], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        };
+        window.copyToClipboard = function(text) {
+            return navigator.clipboard.writeText(text);
+        };
+        window.setTitle = function(t) { document.title = t; };
+    </script>
+
+    <script src="_framework/blazor.webassembly.js"></script>
 </body>
 </html>
