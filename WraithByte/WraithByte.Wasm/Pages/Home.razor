@@ -79,7 +79,7 @@
                     TargetPlatform         = "Lua51",
                 };
 
-                bool ok = WraithByte.WraithByte.Obfuscate(
+                bool ok = global::WraithByte.WraithByte.Obfuscate(
                     tmpDir, inputFile, settings, out string err, skipDarklua: true);
 
                 outputCode = ok
