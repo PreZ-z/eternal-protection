@@ -84,6 +84,8 @@ namespace WraithByte.Obfuscation
 
         public int[] PermMapping = { 1, 2, 3, 4, 5, 6, 7, 8 };
 
+        public Dictionary<string, string> VmVarNames;
+
         public ObfuscationContext(Chunk chunk)
         {
             HeadChunk = chunk;
@@ -144,6 +146,43 @@ namespace WraithByte.Obfuscation
             SlotTags = tagPool.ToArray();
 
             GateConfig = BuildGateFoldConfig();
+            VmVarNames = BuildVmVarNames();
+        }
+
+        private static string GenVmIdent(HashSet<string> used)
+        {
+            string id;
+            do
+            {
+                var buf = new byte[4];
+                RandomNumberGenerator.Fill(buf);
+                id = "v" + Convert.ToHexString(buf).ToLower();
+            } while (!used.Add(id));
+            return id;
+        }
+
+        private static Dictionary<string, string> BuildVmVarNames()
+        {
+            var used = new HashSet<string>();
+            string G() => GenVmIdent(used);
+            return new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Stk"]      = G(),
+                ["InstrPoint"] = G(),
+                ["Top"]      = G(),
+                ["_pc"]      = G(),
+                ["Enum"]     = G(),
+                ["Const"]    = G(),
+                ["Lupvals"]  = G(),
+                ["Col_Enum"] = G(),
+                ["Col_A"]    = G(),
+                ["Col_B"]    = G(),
+                ["Col_C"]    = G(),
+                ["Col_Bx"]   = G(),
+                ["Col_E"]    = G(),
+                ["Col_F"]    = G(),
+                ["Col_Data"] = G(),
+            };
         }
 
         public static long GateFold(long w, long a, long result, long b, long c)

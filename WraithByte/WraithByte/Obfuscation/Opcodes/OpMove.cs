@@ -12,5 +12,13 @@ namespace WraithByte.Obfuscation.Opcodes
 
         public override string GetObfuscated(ObfuscationContext context) =>
             OverrideString;
+
+        public override string[] GetHandlerVariants(ObfuscationContext context) => new[]
+        {
+            "Stk[Inst[OP_A]]=Stk[Inst[OP_B]];",
+            "do local _a=Inst[OP_A];Stk[_a]=Stk[Inst[OP_B]];end;",
+            "local _t=Stk[Inst[OP_B]];Stk[Inst[OP_A]]=_t;",
+            "local _a=Inst[OP_A];local _b=Inst[OP_B];Stk[_a]=Stk[_b];",
+        };
     }
 }

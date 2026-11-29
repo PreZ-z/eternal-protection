@@ -955,10 +955,10 @@ end;
 local function InstantiateChunk(SealedHandle, Upvalues, UvBase, Env)
     Upvalues = Upvalues or {};
     local Proto = {};
-    local UpvalsCount, Params, VarargFlag, StackSize, Const, InstCount,
-          Col_Enum, Col_A, Col_B, Col_C, Col_Bx, Col_E, Col_F, Col_Data, Code =
+    local UpvalsCount, Params, VarargFlag, StackSize, __V_CONST__, InstCount,
+          __V_CENUM__, __V_CA__, __V_CB__, __V_CC__, __V_CBX__, __V_CE__, __V_CF__, __V_CDATA__, Code =
         openSealedFields(SealedHandle, DEFAULT_UNPACK_PATH, DEFAULT_TOKEN_PATH);
-    if Const == nil or not (UpvalsCount and Params and VarargFlag and StackSize and InstCount and Col_Enum and Col_A and Col_B and Col_C and Col_Bx and Col_E and Col_F and Col_Data and Code) then
+    if __V_CONST__ == nil or not (UpvalsCount and Params and VarargFlag and StackSize and InstCount and __V_CENUM__ and __V_CA__ and __V_CB__ and __V_CC__ and __V_CBX__ and __V_CE__ and __V_CF__ and __V_CDATA__ and Code) then
         return function() end;
     end;
 
@@ -986,10 +986,10 @@ local function InstantiateChunk(SealedHandle, Upvalues, UvBase, Env)
     end;
 
     return function(...)
-        local Lupvals = {};
-        local Stk = {};
-        local InstrPoint = 1;
-        local Top = -1;
+        local __V_LUVS__ = {};
+        local __V_STK__ = {};
+        local __V_IP__ = 1;
+        local __V_TOP__ = -1;
         local Vararg = {};
         local Args = { ... };
         local PCount = Select('#', ...) - 1;
@@ -1001,17 +1001,17 @@ local function InstantiateChunk(SealedHandle, Upvalues, UvBase, Env)
             if Idx >= Params then
                 Vararg[Idx - Params] = Args[Idx + 1];
             else
-                Stk[Idx] = Args[Idx + 1];
+                __V_STK__[Idx] = Args[Idx + 1];
             end;
         end;
 
-        local _pc;
-        local Enum;
+        local __V_PC__;
+        local __V_ENUM__;
         while true do
-            _pc = InstrPoint;
-            Enum = Col_Enum[_pc];
+            __V_PC__ = __V_IP__;
+            __V_ENUM__ = __V_CENUM__[__V_PC__];
             __WB_DISPATCH_TREE__
-            InstrPoint = InstrPoint + 1;
+            __V_IP__ = __V_IP__ + 1;
         end;
     end;
 end;

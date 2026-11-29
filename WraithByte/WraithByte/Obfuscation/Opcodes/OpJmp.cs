@@ -13,6 +13,14 @@ namespace WraithByte.Obfuscation.Opcodes
         public override string GetObfuscated(ObfuscationContext context) =>
             OverrideString;
 
+        public override string[] GetHandlerVariants(ObfuscationContext context) => new[]
+        {
+            "InstrPoint=Inst[OP_B];",
+            "do local _j=Inst[OP_B];InstrPoint=_j;end;",
+            "local _t=Inst[OP_B];InstrPoint=_t;",
+            "InstrPoint=Inst[OP_B];local _=InstrPoint;",
+        };
+
         public override void Mutate(Instruction instruction)
         {
             instruction.B += instruction.PC + 1;

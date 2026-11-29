@@ -37,40 +37,65 @@ namespace WraithByte.Obfuscation.VM
             return false;
         }
 
-        private static string ConvertInstToColumns(string handler)
+        // Processes a handler string: substitutes Inst[OP_X] column accessors
+        // and renames all VM variables to their per-build random identifiers.
+        private string ProcessHandler(string handler)
         {
-            return handler
-                .Replace("Inst[OP_ENUM]", "Enum")
-                .Replace("Inst[OP_Data]", "Col_Data[_pc]")
-                .Replace("Inst[OP_Bx]", "Col_Bx[_pc]")
-                .Replace("Inst[OP_A]", "Col_A[_pc]")
-                .Replace("Inst[OP_B]", "Col_B[_pc]")
-                .Replace("Inst[OP_C]", "Col_C[_pc]")
-                .Replace("Inst[OP_E]", "Col_E[_pc]")
-                .Replace("Inst[OP_F]", "Col_F[_pc]");
+            var n = _context.VmVarNames;
+            // Replace instruction field accessors first
+            handler = handler
+                .Replace("Inst[OP_ENUM]", n["Enum"])
+                .Replace("Inst[OP_Data]", $"{n["Col_Data"]}[{n["_pc"]}]")
+                .Replace("Inst[OP_Bx]",  $"{n["Col_Bx"]}[{n["_pc"]}]")
+                .Replace("Inst[OP_A]",   $"{n["Col_A"]}[{n["_pc"]}]")
+                .Replace("Inst[OP_B]",   $"{n["Col_B"]}[{n["_pc"]}]")
+                .Replace("Inst[OP_C]",   $"{n["Col_C"]}[{n["_pc"]}]")
+                .Replace("Inst[OP_E]",   $"{n["Col_E"]}[{n["_pc"]}]")
+                .Replace("Inst[OP_F]",   $"{n["Col_F"]}[{n["_pc"]}]");
+            // Rename VM variables (word-boundary safe ordering: longest names first)
+            handler = VarRx["InstrPoint"].Replace(handler, n["InstrPoint"]);
+            handler = VarRx["Lupvals"].Replace(handler, n["Lupvals"]);
+            handler = VarRx["Const"].Replace(handler, n["Const"]);
+            handler = VarRx["Stk"].Replace(handler, n["Stk"]);
+            handler = VarRx["Top"].Replace(handler, n["Top"]);
+            return handler;
         }
 
-        private static string BuildDispatchTree(List<VOpcode> virtuals, int start, int end, ObfuscationContext context)
+        // Per-variable word-boundary regexes built once statically.
+        private static readonly System.Collections.Generic.Dictionary<string, Regex> VarRx =
+            new(System.StringComparer.Ordinal)
+            {
+                ["InstrPoint"] = new Regex(@"\bInstrPoint\b", RegexOptions.Compiled),
+                ["Lupvals"]    = new Regex(@"\bLupvals\b",    RegexOptions.Compiled),
+                ["Const"]      = new Regex(@"\bConst\b",      RegexOptions.Compiled),
+                ["Stk"]        = new Regex(@"\bStk\b",        RegexOptions.Compiled),
+                ["Top"]        = new Regex(@"\bTop\b",        RegexOptions.Compiled),
+            };
+
+        private string BuildDispatchTree(List<VOpcode> virtuals, int start, int end)
         {
+            var n = _context.VmVarNames;
+            string enumName = n["Enum"];
+
             if (start > end)
                 return string.Empty;
 
             if (start == end)
-                return ConvertInstToColumns(virtuals[start].GetObfuscated(context));
+                return ProcessHandler(virtuals[start].SelectVariant(_context));
 
             if (end - start == 1)
             {
                 int v0 = virtuals[start].VIndex;
-                string body0 = ConvertInstToColumns(virtuals[start].GetObfuscated(context));
-                string body1 = ConvertInstToColumns(virtuals[end].GetObfuscated(context));
-                return $"if Enum == {v0} then {body0} else {body1} end;";
+                string body0 = ProcessHandler(virtuals[start].SelectVariant(_context));
+                string body1 = ProcessHandler(virtuals[end].SelectVariant(_context));
+                return $"if {enumName} == {v0} then {body0} else {body1} end;";
             }
 
             int mid = (start + end) / 2;
             int pivot = virtuals[mid].VIndex;
-            string left = BuildDispatchTree(virtuals, start, mid, context);
-            string right = BuildDispatchTree(virtuals, mid + 1, end, context);
-            return $"if Enum <= {pivot} then {left} else {right} end;";
+            string left  = BuildDispatchTree(virtuals, start, mid);
+            string right = BuildDispatchTree(virtuals, mid + 1, end);
+            return $"if {enumName} <= {pivot} then {left} else {right} end;";
         }
 
         public string GenerateVM(ObfuscationSettings settings)
@@ -169,7 +194,9 @@ namespace WraithByte.Obfuscation.VM
                     inst.OpCode is Opcode.Closure or Opcode.SetList or Opcode.Replay or Opcode.ReplayJmp or Opcode.Dynamic)
                     continue;
 
-                if (RandomNumberGenerator.GetInt32(0, 2) != 0)
+                // All eligible instructions get a polymorphic wrapper (100% polymorphic).
+                // Only skip a small fraction to vary output slightly (~10% stay direct).
+                if (RandomNumberGenerator.GetInt32(0, 10) == 0)
                     continue;
 
                 var clonedTarget = (VOpcode)Activator.CreateInstance(inst.CustomData.Opcode.GetType())!;
@@ -193,14 +220,15 @@ namespace WraithByte.Obfuscation.VM
                     OffsetC = RandomNumberGenerator.GetInt32(10, 400),
                 };
 
+                var n = _context.VmVarNames;
                 var sb = new StringBuilder();
                 if (!pdata.DontOffsetA)
-                    sb.Append($"Col_A[_pc]=Col_A[_pc]{(pdata.IsASubtract ? "-" : "+")}{pdata.OffsetA};");
+                    sb.Append($"{n["Col_A"]}[{n["_pc"]}]={n["Col_A"]}[{n["_pc"]}]{(pdata.IsASubtract ? "-" : "+")}{pdata.OffsetA};");
                 if (!pdata.DontOffsetB)
-                    sb.Append($"Col_B[_pc]=Col_B[_pc]{(pdata.IsBSubtract ? "-" : "+")}{pdata.OffsetB};");
+                    sb.Append($"{n["Col_B"]}[{n["_pc"]}]={n["Col_B"]}[{n["_pc"]}]{(pdata.IsBSubtract ? "-" : "+")}{pdata.OffsetB};");
                 if (!pdata.DontOffsetC)
-                    sb.Append($"Col_C[_pc]=Col_C[_pc]{(pdata.IsCSubtract ? "-" : "+")}{pdata.OffsetC};");
-                sb.Append("Col_Enum[_pc]=POLY_REPLACE_ENUM;InstrPoint=InstrPoint-1;");
+                    sb.Append($"{n["Col_C"]}[{n["_pc"]}]={n["Col_C"]}[{n["_pc"]}]{(pdata.IsCSubtract ? "-" : "+")}{pdata.OffsetC};");
+                sb.Append($"{n["Col_Enum"]}[{n["_pc"]}]=POLY_REPLACE_ENUM;{n["InstrPoint"]}={n["InstrPoint"]}-1;");
 
                 poly.ObfuscatedOverride = sb.ToString();
                 inst.HasPolymorphicData = true;
@@ -293,7 +321,7 @@ namespace WraithByte.Obfuscation.VM
             string encodedBytecode = Base85.Encode(rollingCipher, 0, true);
 
             virtuals.Sort((x, y) => x.VIndex.CompareTo(y.VIndex));
-            string dispatchTree = BuildDispatchTree(virtuals, 0, virtuals.Count - 1, _context);
+            string dispatchTree = BuildDispatchTree(virtuals, 0, virtuals.Count - 1);
 
             var opTokenMap = new Dictionary<string, string>(8, StringComparer.Ordinal)
             {
@@ -308,7 +336,8 @@ namespace WraithByte.Obfuscation.VM
             };
             dispatchTree = OpTokenRegex.Replace(dispatchTree, m => opTokenMap[m.Value]);
 
-            var tokenMap = new Dictionary<string, string>(24, StringComparer.Ordinal)
+            var vm = _context.VmVarNames;
+            var tokenMap = new Dictionary<string, string>(48, StringComparer.Ordinal)
             {
                 ["__WB_BYTECODE__"] = encodedBytecode,
                 ["__WB_DISPATCH_TREE__"] = dispatchTree,
@@ -328,12 +357,28 @@ namespace WraithByte.Obfuscation.VM
                 ["__WB_PERM_TABLE__"] = "{ " + string.Join(", ", _context.PermMapping) + " }",
                 ["OP_ENUM"] = opTokenMap["OP_ENUM"],
                 ["OP_Data"] = opTokenMap["OP_Data"],
-                ["OP_Bx"] = opTokenMap["OP_Bx"],
-                ["OP_A"] = opTokenMap["OP_A"],
-                ["OP_B"] = opTokenMap["OP_B"],
-                ["OP_C"] = opTokenMap["OP_C"],
-                ["OP_E"] = opTokenMap["OP_E"],
-                ["OP_F"] = opTokenMap["OP_F"]
+                ["OP_Bx"]   = opTokenMap["OP_Bx"],
+                ["OP_A"]    = opTokenMap["OP_A"],
+                ["OP_B"]    = opTokenMap["OP_B"],
+                ["OP_C"]    = opTokenMap["OP_C"],
+                ["OP_E"]    = opTokenMap["OP_E"],
+                ["OP_F"]    = opTokenMap["OP_F"],
+                // VM variable name randomization tokens
+                ["__V_STK__"]     = vm["Stk"],
+                ["__V_IP__"]      = vm["InstrPoint"],
+                ["__V_TOP__"]     = vm["Top"],
+                ["__V_PC__"]      = vm["_pc"],
+                ["__V_ENUM__"]    = vm["Enum"],
+                ["__V_CONST__"]   = vm["Const"],
+                ["__V_LUVS__"]    = vm["Lupvals"],
+                ["__V_CENUM__"]   = vm["Col_Enum"],
+                ["__V_CA__"]      = vm["Col_A"],
+                ["__V_CB__"]      = vm["Col_B"],
+                ["__V_CC__"]      = vm["Col_C"],
+                ["__V_CBX__"]     = vm["Col_Bx"],
+                ["__V_CE__"]      = vm["Col_E"],
+                ["__V_CF__"]      = vm["Col_F"],
+                ["__V_CDATA__"]   = vm["Col_Data"],
             };
 
             string template = string.Concat(VMTemplate.HeaderTemplate, VMTemplate.CoreDispatcherTemplate, VMTemplate.ExecutionTailTemplate);
@@ -345,7 +390,7 @@ namespace WraithByte.Obfuscation.VM
             RegexOptions.Compiled);
 
         private static readonly Regex TemplateTokenRegex = new(
-            @"__WB_(?:BYTECODE|DISPATCH_TREE|UNPACK_PATH|TOKEN_PATH|BUILD_SEED|LCG_PARAMS|WIDE_KIND|MAIN_SALT|MAIN_BASE|CONST_BOX_MAGIC|FNV_OFFSET|FNV_PRIME|CX_MUL|CX_ADD|CX_RESET|PERM_TABLE)__|OP_(?:ENUM|Data|Bx|A|B|C|E|F)",
+            @"__WB_(?:BYTECODE|DISPATCH_TREE|UNPACK_PATH|TOKEN_PATH|BUILD_SEED|LCG_PARAMS|WIDE_KIND|MAIN_SALT|MAIN_BASE|CONST_BOX_MAGIC|FNV_OFFSET|FNV_PRIME|CX_MUL|CX_ADD|CX_RESET|PERM_TABLE)__|__V_(?:STK|IP|TOP|PC|ENUM|CONST|LUVS|CENUM|CA|CB|CC|CBX|CE|CF|CDATA)__|OP_(?:ENUM|Data|Bx|A|B|C|E|F)",
             RegexOptions.Compiled);
 
         private sealed class OpDecoyVirtual : VOpcode
