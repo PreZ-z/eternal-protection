@@ -46,3 +46,13 @@ jobs:
           git add public/
           git diff --cached --quiet || git commit -m "ci: build WASM output [skip ci]"
           git push
+
+      - name: Deploy to main branch for Vercel
+        run: |
+          git fetch origin main 2>/dev/null || true
+          # Switch to main, bring over public/ and vercel.json from dev branch
+          git checkout -B main origin/main 2>/dev/null || git checkout -b main
+          git checkout ccr-0bd693da-up9gr7 -- public/ vercel.json
+          git add public/ vercel.json
+          git diff --cached --quiet || git commit -m "ci: deploy to main [skip ci]"
+          git push origin main
