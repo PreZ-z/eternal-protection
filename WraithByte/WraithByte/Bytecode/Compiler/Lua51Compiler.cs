@@ -435,7 +435,7 @@ namespace WraithByte.Compiler
             // `while true do ... end` — emit unconditional backward JMP (JMP -1 for empty body).
             // Native Lua 5.1 optimises this to a single JMP that targets itself.
             if (wh.Condition is LiteralExpressionSyntax trueLit &&
-                trueLit.Kind() == SyntaxKind.TrueExpression)
+                trueLit.Kind() == SyntaxKind.TrueLiteralExpression)
             {
                 int loopTop = PC;
                 CompileBlock(wh.Body.Statements, breaks);
