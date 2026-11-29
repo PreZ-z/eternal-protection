@@ -225,7 +225,7 @@ namespace WraithByte.Compiler
         {
             int savedTop = _top;
             var names = loc.Names;
-            var vals = loc.EqualsValues?.Values;
+            var equalsClause = loc.EqualsValues;
 
             int count = names.Count;
             int baseReg = _top;
@@ -234,26 +234,27 @@ namespace WraithByte.Compiler
             for (int i = 0; i < count; i++) AllocReg();
 
             // Compile RHS values into the allocated registers.
-            if (vals != null)
+            if (equalsClause != null)
             {
-                for (int i = 0; i < vals.Value.Count && i < count; i++)
+                var vals = equalsClause.Values;
+                for (int i = 0; i < vals.Count && i < count; i++)
                 {
-                    bool isLast = (i == vals.Value.Count - 1);
+                    bool isLast = (i == vals.Count - 1);
                     int dest = baseReg + i;
 
-                    if (isLast && i < count - 1 && IsMultiReturn(vals.Value[i]))
+                    if (isLast && i < count - 1 && IsMultiReturn(vals[i]))
                     {
                         // Last RHS can fill remaining regs via multi-return.
                         int remain = count - i;
-                        CompileExprMulti(vals.Value[i], dest, remain);
+                        CompileExprMulti(vals[i], dest, remain);
                         break;
                     }
 
-                    int r = CompileExpr(vals.Value[i], dest);
+                    int r = CompileExpr(vals[i], dest);
                     if (r != dest) Emit(Opcode.Move, dest, r);
                 }
                 // If more names than values, fill with nil.
-                int filled = vals.Value.Count;
+                int filled = vals.Count;
                 if (filled < count)
                 {
                     int first = baseReg + filled;
@@ -390,26 +391,26 @@ namespace WraithByte.Compiler
         {
             int savedTop = _top;
             var exprs = ret.Expressions;
-            if (exprs == null || exprs.Value.Count == 0)
+            if (exprs.Count == 0)
             {
                 Emit(Opcode.Return, 0, 1);
                 return;
             }
 
             int baseReg = _top;
-            int n = exprs.Value.Count;
+            int n = exprs.Count;
             for (int i = 0; i < n; i++)
             {
                 int dest = baseReg + i;
                 bool isLast = (i == n - 1);
-                if (isLast && IsMultiReturn(exprs.Value[i]))
+                if (isLast && IsMultiReturn(exprs[i]))
                 {
-                    CompileExprMulti(exprs.Value[i], dest, 0); // 0 = multi-return
+                    CompileExprMulti(exprs[i], dest, 0); // 0 = multi-return
                     Emit(Opcode.Return, baseReg, 0); // 0 = multi-return
                     SaveTop(savedTop);
                     return;
                 }
-                int r = CompileExpr(exprs.Value[i], dest);
+                int r = CompileExpr(exprs[i], dest);
                 if (r != dest) Emit(Opcode.Move, dest, r);
             }
             Emit(Opcode.Return, baseReg, n + 1);
@@ -656,11 +657,11 @@ namespace WraithByte.Compiler
         private void CompileLocalFunc(LocalFunctionDeclarationStatementSyntax lf)
         {
             int reg = AllocReg();
-            PushLocal(lf.Name.Text, reg);
+            PushLocal(lf.Name.Name, reg);
             var prms = lf.Parameters.Parameters;
             bool va = prms.Count > 0 && prms[prms.Count - 1] is VarArgParameterSyntax;
             var named = prms.Where(p => p is NamedParameterSyntax).Cast<NamedParameterSyntax>().ToList();
-            var child = new FuncCompiler(this, va, lf.Name.Text);
+            var child = new FuncCompiler(this, va, lf.Name.Name);
             foreach (var p in named) { int pr = child.AllocReg(); child.PushLocal(p.Name, pr); }
             child._chunk.ParameterCount = (byte)named.Count;
             child.CompileBlock(lf.Body.Statements, null);
@@ -929,7 +930,7 @@ namespace WraithByte.Compiler
                         SyntaxKind.LessThanOrEqualExpression or SyntaxKind.GreaterThanOrEqualExpression)
                 return CompileCmp(b, hint);
 
-            if (kind == SyntaxKind.ConcatenateExpression) return CompileConcat(b, hint);
+            if (kind == SyntaxKind.ConcatExpression) return CompileConcat(b, hint);
 
             Opcode op;
             switch (kind)
@@ -1058,7 +1059,7 @@ namespace WraithByte.Compiler
 
         private static void CollectConcat(ExpressionSyntax e, List<ExpressionSyntax> list)
         {
-            if (e is BinaryExpressionSyntax b && b.Kind() == SyntaxKind.ConcatenateExpression)
+            if (e is BinaryExpressionSyntax b && b.Kind() == SyntaxKind.ConcatExpression)
             {
                 CollectConcat(b.Left, list);
                 CollectConcat(b.Right, list);
@@ -1262,35 +1263,23 @@ namespace WraithByte.Compiler
 
                 switch (field)
                 {
-                    case KeyValueTableFieldSyntax kv:
+                    case IdentifierKeyedTableFieldSyntax ikv:
                     {
-                        // Flush any pending array batch first
+                        // { key = value } style field
                         FlushSetList(hint, ref batchStart, ref batchCount, ref batchRegBase, ref arrayIdx);
-
-                        // Key is an IdentifierNameSyntax or expression
-                        if (kv.Key is IdentifierNameSyntax kn)
-                        {
-                            var kc = GetConst(ConstantType.String, kn.Name);
-                            int vr = CompileExprForReg(kv.Value);
-                            var si = Emit(Opcode.SetTable, hint, vr, 0);
-                            si.KCReference = kc;
-                            FreeIfTemp(vr);
-                        }
-                        else
-                        {
-                            int kr = CompileExprForReg(kv.Key);
-                            int vr = CompileExprForReg(kv.Value);
-                            Emit(Opcode.SetTable, hint, vr, kr);
-                            FreeIfTemp(vr);
-                            FreeIfTemp(kr);
-                        }
+                        var kc = GetConst(ConstantType.String, ikv.Identifier.Name);
+                        int vr = CompileExprForReg(ikv.Value);
+                        var si = Emit(Opcode.SetTable, hint, vr, 0);
+                        si.KCReference = kc;
+                        FreeIfTemp(vr);
                         break;
                     }
-                    case IndexedTableFieldSyntax idx:
+                    case ExpressionKeyedTableFieldSyntax ekv:
                     {
+                        // { [expr] = value } style field
                         FlushSetList(hint, ref batchStart, ref batchCount, ref batchRegBase, ref arrayIdx);
-                        int kr = CompileExprForReg(idx.Key);
-                        int vr = CompileExprForReg(idx.Value);
+                        int kr = CompileExprForReg(ekv.Key);
+                        int vr = CompileExprForReg(ekv.Value);
                         Emit(Opcode.SetTable, hint, vr, kr);
                         FreeIfTemp(vr);
                         FreeIfTemp(kr);
