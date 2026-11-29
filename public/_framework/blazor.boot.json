@@ -1,7 +1,7 @@
 {
   "mainAssemblyName": "WraithByte.Wasm",
   "resources": {
-    "hash": "sha256-JYDoCi3SAe1U813df7w6zlLJWnnjgVmRSUmrswo/YyA=",
+    "hash": "sha256-zgj8G0sIqo8MQMDBOR0Rw838StoJkCoojmjwMViVJFY=",
     "jsModuleNative": {
       "dotnet.native.js": "sha256-Uc+HxggmSGuU1CkPjbVFhBiqRQ6cUsH1lnQ1keONjkE="
     },
@@ -71,8 +71,8 @@
       "System.Threading.wasm": "sha256-EqIb7y+HvrNLyuTJbjgRO8VnrJ1SJEU44R6lNIBgMPE=",
       "System.wasm": "sha256-IIKRw/1Tj73qX1r/QyNSmPtCAiRQDinpf+bYsDaO2jc=",
       "Tsu.wasm": "sha256-tLRj+iPKiBWlT8s0lxMCdftPDaRSaDqM/F+VdzvhZ98=",
-      "WraithByte.Wasm.wasm": "sha256-hSoiFje2rK9BKHFoPQzTiCQRDlKvz6v1ghVKMvzR0DU=",
-      "WraithByte.wasm": "sha256-K9msKKYtUM8po5UBU7IqKvUIq3e3HzEmgGl1BEkniZg=",
+      "WraithByte.Wasm.wasm": "sha256-FguQaVeJmIIQFn76F7U9JbZEKlScyAT39P9uGq508Eg=",
+      "WraithByte.wasm": "sha256-fZVffGRZ48aeVyAHsJXwIIGVTNe/ZxzxXzUpxfzcq0s=",
       "netstandard.wasm": "sha256-AteFEYAWvthuWZWDLsRuWM2ejnaXQ6/ELcYLE0xdeRA="
     }
   },
