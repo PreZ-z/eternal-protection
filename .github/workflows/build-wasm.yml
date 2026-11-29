@@ -1,6 +1,7 @@
 name: Build Blazor WASM
 
 on:
+  workflow_dispatch:
   push:
     branches: [ccr-0bd693da-up9gr7]
     paths-ignore:
