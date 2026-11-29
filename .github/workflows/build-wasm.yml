@@ -51,6 +51,8 @@ jobs:
           fi
           # GitHub Pages SPA redirect: copy index.html as 404.html
           cp "$SITE/index.html" "$SITE/404.html"
+          # Disable Jekyll so _framework/ folder is served correctly
+          touch "$SITE/.nojekyll"
           # Create a clean gh-pages branch
           cd "$SITE"
           git init
