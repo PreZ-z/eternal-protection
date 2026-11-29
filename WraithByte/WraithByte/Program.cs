@@ -31,7 +31,7 @@ namespace WraithByte
             return new string(Enumerable.Repeat(chars, length).Select(s => s[RandomNumberGenerator.GetInt32(s.Length)]).ToArray());
         }
 
-        public static bool Obfuscate(string path, string input, ObfuscationSettings settings, out string error)
+        public static bool Obfuscate(string path, string input, ObfuscationSettings settings, out string error, bool skipDarklua = false)
         {
             var source = File.Exists(input) ? File.ReadAllText(input) : input;
             try
@@ -40,57 +40,60 @@ namespace WraithByte
                 string workingFile = Path.Combine(path, "working_source.lua");
                 error = "";
 
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                string configPath = Path.Combine(baseDir, "darkluaconfig.json");
-                if (!File.Exists(configPath))
-                    configPath = "darkluaconfig.json";
-
-                string darkluaPath = "darklua";
-                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                string cargoDarklua = Path.Combine(home, ".cargo", "bin", "darklua.exe");
-                string appDarkluaExe = Path.Combine(baseDir, "darklua.exe");
-                string appDarklua = Path.Combine(baseDir, "darklua");
-                if (File.Exists(appDarkluaExe))
-                    darkluaPath = appDarkluaExe;
-                else if (File.Exists(appDarklua))
-                    darkluaPath = appDarklua;
-                else if (File.Exists(cargoDarklua))
-                    darkluaPath = cargoDarklua;
-
                 File.WriteAllText(workingFile, source);
 
-                Process proc = new Process
+                if (!skipDarklua)
                 {
-                    StartInfo =
+                    string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                    string configPath = Path.Combine(baseDir, "darkluaconfig.json");
+                    if (!File.Exists(configPath))
+                        configPath = "darkluaconfig.json";
+
+                    string darkluaPath = "darklua";
+                    string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    string cargoDarklua = Path.Combine(home, ".cargo", "bin", "darklua.exe");
+                    string appDarkluaExe = Path.Combine(baseDir, "darklua.exe");
+                    string appDarklua = Path.Combine(baseDir, "darklua");
+                    if (File.Exists(appDarkluaExe))
+                        darkluaPath = appDarkluaExe;
+                    else if (File.Exists(appDarklua))
+                        darkluaPath = appDarklua;
+                    else if (File.Exists(cargoDarklua))
+                        darkluaPath = cargoDarklua;
+
+                    Process proc = new Process
                     {
-                        FileName = darkluaPath,
-                        Arguments = $"process --config \"{configPath}\" \"{workingFile}\" \"{workingFile}\"",
-                        UseShellExecute = false,
-                        RedirectStandardError = true,
-                        RedirectStandardOutput = true
+                        StartInfo =
+                        {
+                            FileName = darkluaPath,
+                            Arguments = $"process --config \"{configPath}\" \"{workingFile}\" \"{workingFile}\"",
+                            UseShellExecute = false,
+                            RedirectStandardError = true,
+                            RedirectStandardOutput = true
+                        }
+                    };
+
+                    string err = "";
+                    proc.OutputDataReceived += (sender, args) => { if (args.Data != null) err += args.Data + "\n"; };
+                    proc.ErrorDataReceived += (sender, args) => { if (args.Data != null) err += args.Data + "\n"; };
+
+                    proc.Start();
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    proc.WaitForExit();
+
+                    if (proc.ExitCode != 0)
+                    {
+                        Console.WriteLine($"[Darklua Error] exit code {proc.ExitCode}: {err}");
+                        error = err;
+                        return false;
                     }
-                };
 
-                string err = "";
-                proc.OutputDataReceived += (sender, args) => { if (args.Data != null) err += args.Data + "\n"; };
-                proc.ErrorDataReceived += (sender, args) => { if (args.Data != null) err += args.Data + "\n"; };
-
-                proc.Start();
-                proc.BeginOutputReadLine();
-                proc.BeginErrorReadLine();
-                proc.WaitForExit();
-
-                if (proc.ExitCode != 0)
-                {
-                    Console.WriteLine($"[Darklua Error] exit code {proc.ExitCode}: {err}");
-                    error = err;
-                    return false;
-                }
-
-                if (!File.Exists(workingFile))
-                {
-                    error = "Failed to create transpiled working file.";
-                    return false;
+                    if (!File.Exists(workingFile))
+                    {
+                        error = "Failed to create transpiled working file.";
+                        return false;
+                    }
                 }
 
                 var transpiledSource = File.ReadAllText(workingFile);
