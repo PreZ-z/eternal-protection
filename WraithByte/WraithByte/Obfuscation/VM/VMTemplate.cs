@@ -405,20 +405,20 @@ local function openSealedFields(handle, unpackPath, tokenPath)
     return unpackFn(handle, token);
 end;
 
-local DEFAULT_UNPACK_PATH = __IB1_UNPACK_PATH__;
-local DEFAULT_TOKEN_PATH = __IB1_TOKEN_PATH__;
-local BUILD_SEED = __IB1_BUILD_SEED__;
-local LCG_PARAMS = __IB1_LCG_PARAMS__;
-local WIDE_KIND = __IB1_WIDE_KIND__;
-local MAIN_SALT = __IB1_MAIN_SALT__;
-local MAIN_BASE = __IB1_MAIN_BASE__;
-local CONST_BOX_MAGIC = __IB1_CONST_BOX_MAGIC__;
-local FNV_OFFSET = __IB1_FNV_OFFSET__;
-local FNV_PRIME = __IB1_FNV_PRIME__;
-local CX_MUL = __IB1_CX_MUL__;
-local CX_ADD = __IB1_CX_ADD__;
-local CX_RESET = __IB1_CX_RESET__;
-local Perm = __IB1_PERM_TABLE__;
+local DEFAULT_UNPACK_PATH = __WB_UNPACK_PATH__;
+local DEFAULT_TOKEN_PATH = __WB_TOKEN_PATH__;
+local BUILD_SEED = __WB_BUILD_SEED__;
+local LCG_PARAMS = __WB_LCG_PARAMS__;
+local WIDE_KIND = __WB_WIDE_KIND__;
+local MAIN_SALT = __WB_MAIN_SALT__;
+local MAIN_BASE = __WB_MAIN_BASE__;
+local CONST_BOX_MAGIC = __WB_CONST_BOX_MAGIC__;
+local FNV_OFFSET = __WB_FNV_OFFSET__;
+local FNV_PRIME = __WB_FNV_PRIME__;
+local CX_MUL = __WB_CX_MUL__;
+local CX_ADD = __WB_CX_ADD__;
+local CX_RESET = __WB_CX_RESET__;
+local Perm = __WB_PERM_TABLE__;
 local Cache = {};
 local PersistentStacks = {};
 local VMInternal = {};
@@ -871,7 +871,7 @@ local function newClosureFactory(vm)
     end;
 end;
 
-local rawDecoded = decodeAscii85Noise([=======[__IB1_BYTECODE__]=======]);
+local rawDecoded = decodeAscii85Noise([=======[__WB_BYTECODE__]=======]);
 local verifiedContainer = decryptRollingCx(rawDecoded);
 local verifiedPayload = verifyPayloadContainer(verifiedContainer, decodeIbpChunk);
 if verifiedPayload == nil or verifiedPayload == '' then
@@ -1010,7 +1010,7 @@ local function InstantiateChunk(SealedHandle, Upvalues, UvBase, Env)
         while true do
             _pc = InstrPoint;
             Enum = Col_Enum[_pc];
-            __IB1_DISPATCH_TREE__
+            __WB_DISPATCH_TREE__
             InstrPoint = InstrPoint + 1;
         end;
     end;

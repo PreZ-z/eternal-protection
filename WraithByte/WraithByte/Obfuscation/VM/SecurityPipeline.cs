@@ -728,13 +728,13 @@ namespace WraithByte.Obfuscation.VM
                 }
 
                 var Str = (@"
-local Env = __IB1_GLOBAL_FOR_ENVIRONMENT__
+local Env = __WB_GLOBAL_FOR_ENVIRONMENT__
 
-local PersistentStacks = __IB1_GLOBAL_FOR_PERSISTENT_STACKS__
-local PROTOTYPE_ID = __IB1_GLOBAL_FOR_PROTOTYPE_ID__
+local PersistentStacks = __WB_GLOBAL_FOR_PERSISTENT_STACKS__
+local PROTOTYPE_ID = __WB_GLOBAL_FOR_PROTOTYPE_ID__
 
 local PersistentStack = PersistentStacks[PROTOTYPE_ID]
-local stack = __IB1_GLOBAL_FOR_THE_STACK__
+local stack = __WB_GLOBAL_FOR_THE_STACK__
 local burner_move = stack
 
 ENV_REPLACE
@@ -781,7 +781,7 @@ local trap =
     }
 )
 
-local instructions = __IB1_GLOBAL_FOR_INSTRUCTIONS__
+local instructions = __WB_GLOBAL_FOR_INSTRUCTIONS__
 local burner_move = instructions
 
 for i, v in pairs(instructions) do
@@ -797,21 +797,21 @@ for i, v in pairs(instructions) do
     end
 end
 
-local constants_table = __IB1_GLOBAL_FOR_CONSTANTS__
+local constants_table = __WB_GLOBAL_FOR_CONSTANTS__
 
 PersistentStack[253] = SharedCache
 PersistentStack[255] = trap
 PersistentStack[250] = constants_table
 
 do
-    local codeAndPerm = __IB1_GLOBAL_FOR_CODE_AND_PERM__
-    local vmInternal = __IB1_GLOBAL_FOR_VM_INTERNAL__
-    local vmDecryptor = __IB1_GLOBAL_FOR_VM_DECRYPTOR__
+    local codeAndPerm = __WB_GLOBAL_FOR_CODE_AND_PERM__
+    local vmInternal = __WB_GLOBAL_FOR_VM_INTERNAL__
+    local vmDecryptor = __WB_GLOBAL_FOR_VM_DECRYPTOR__
 
     local M = 2092620667
-    local c1, c2, c3 = __IB1_GATE_C1__, __IB1_GATE_C2__, __IB1_GATE_C3__
-    local tag = ""__IB1_GATE_TAG__""
-    local w1, w2, w3, w4, w5 = __IB1_GATE_W1__, __IB1_GATE_W2__, __IB1_GATE_W3__, __IB1_GATE_W4__, __IB1_GATE_W5__
+    local c1, c2, c3 = __WB_GATE_C1__, __WB_GATE_C2__, __WB_GATE_C3__
+    local tag = ""__WB_GATE_TAG__""
+    local w1, w2, w3, w4, w5 = __WB_GATE_W1__, __WB_GATE_W2__, __WB_GATE_W3__, __WB_GATE_W4__, __WB_GATE_W5__
     local tamperBad = 0
 
     do
@@ -912,7 +912,7 @@ do
         __FOLD_ROUND_4__
     end
 
-    if tamperBad ~= 0 or w1 ~= __IB1_EXP_W1__ or w2 ~= __IB1_EXP_W2__ or w4 ~= __IB1_EXP_W4__ or w5 ~= __IB1_EXP_W5__ then
+    if tamperBad ~= 0 or w1 ~= __WB_EXP_W1__ or w2 ~= __WB_EXP_W2__ or w4 ~= __WB_EXP_W4__ or w5 ~= __WB_EXP_W5__ then
         local bomb = { { 1 } }
         for _ = 1, 37 do
             for _ = 1, 9000000000 do
@@ -996,14 +996,14 @@ do
 
     if type(decryptFn) == ""function"" then
         for idx, entry in pairs(constants_table) do
-            if type(entry) == ""table"" and entry[4] == __IB1_CONST_MAGIC__ then
+            if type(entry) == ""table"" and entry[4] == __WB_CONST_MAGIC__ then
                 constants_table[idx] = decryptFn(entry[5], entry[6], entry[1], entry[2], entry[3])
             end
         end
     end
 end
 
-local _gateSentinel = __IB1_GLOBAL_FOR_GATE_SWITCH__
+local _gateSentinel = __WB_GLOBAL_FOR_GATE_SWITCH__
 if _gateSentinel then
     local bomb = { { 1 } }
     for _ = 1, 37 do
@@ -1017,43 +1017,43 @@ local constants_table_move = constants_table;
 local trap_move = trap;
 local string_cache_move = SharedCache;
  "
-                .Replace("__IB1_GATE_C1__", cfg.CheckConst1.ToString())
-                .Replace("__IB1_GATE_C2__", cfg.CheckConst2.ToString())
-                .Replace("__IB1_GATE_C3__", cfg.CheckConst3.ToString())
-                .Replace("__IB1_GATE_TAG__", cfg.CheckTag)
-                .Replace("__IB1_GATE_W1__", cfg.InitW1.ToString())
-                .Replace("__IB1_GATE_W2__", cfg.InitW2.ToString())
-                .Replace("__IB1_GATE_W3__", cfg.InitW3.ToString())
-                .Replace("__IB1_GATE_W4__", cfg.InitW4.ToString())
-                .Replace("__IB1_GATE_W5__", cfg.InitW5.ToString())
-                .Replace("__IB1_EXP_W1__", cfg.ExpectedW1.ToString())
-                .Replace("__IB1_EXP_W2__", cfg.ExpectedW2.ToString())
-                .Replace("__IB1_EXP_W4__", cfg.ExpectedW4.ToString())
-                .Replace("__IB1_EXP_W5__", cfg.ExpectedW5.ToString())
+                .Replace("__WB_GATE_C1__", cfg.CheckConst1.ToString())
+                .Replace("__WB_GATE_C2__", cfg.CheckConst2.ToString())
+                .Replace("__WB_GATE_C3__", cfg.CheckConst3.ToString())
+                .Replace("__WB_GATE_TAG__", cfg.CheckTag)
+                .Replace("__WB_GATE_W1__", cfg.InitW1.ToString())
+                .Replace("__WB_GATE_W2__", cfg.InitW2.ToString())
+                .Replace("__WB_GATE_W3__", cfg.InitW3.ToString())
+                .Replace("__WB_GATE_W4__", cfg.InitW4.ToString())
+                .Replace("__WB_GATE_W5__", cfg.InitW5.ToString())
+                .Replace("__WB_EXP_W1__", cfg.ExpectedW1.ToString())
+                .Replace("__WB_EXP_W2__", cfg.ExpectedW2.ToString())
+                .Replace("__WB_EXP_W4__", cfg.ExpectedW4.ToString())
+                .Replace("__WB_EXP_W5__", cfg.ExpectedW5.ToString())
                 .Replace("__FOLD_ROUND_0__", BuildFoldRound(0))
                 .Replace("__FOLD_ROUND_1__", BuildFoldRound(1))
                 .Replace("__FOLD_ROUND_2__", BuildFoldRound(2))
                 .Replace("__FOLD_ROUND_3__", BuildFoldRound(3))
                 .Replace("__FOLD_ROUND_4__", BuildFoldRound(4))
-                .Replace("__IB1_CONST_MAGIC__", constBoxMagic.ToString())
+                .Replace("__WB_CONST_MAGIC__", constBoxMagic.ToString())
                 .Replace("ENV_REPLACE",
             settings.EnhancedSecurity
                 ? @"local ObfuscatedEnv = setmetatable({
-    [__IB1_GLOBAL_FIELD_1] = __IB1_UNKNOWN_GLOBAL_1,
-    [__IB1_GLOBAL_FIELD_2] = __IB1_UNKNOWN_GLOBAL_2,
-    [__IB1_GLOBAL_FIELD_3] = __IB1_UNKNOWN_GLOBAL_3,
-    [__IB1_GLOBAL_FIELD_4] = __IB1_UNKNOWN_GLOBAL_4,
-    [__IB1_GLOBAL_FIELD_5] = __IB1_UNKNOWN_GLOBAL_5,
-    [__IB1_GLOBAL_FIELD_6] = __IB1_UNKNOWN_GLOBAL_6,
-    [__IB1_GLOBAL_FIELD_7] = __IB1_UNKNOWN_GLOBAL_7,
-    [__IB1_GLOBAL_FIELD_8] = __IB1_UNKNOWN_GLOBAL_8,
-    [__IB1_GLOBAL_FIELD_9] = __IB1_UNKNOWN_GLOBAL_9,
-    [__IB1_GLOBAL_FIELD_10] = __IB1_UNKNOWN_GLOBAL_10
+    [__WB_GLOBAL_FIELD_1] = __WB_UNKNOWN_GLOBAL_1,
+    [__WB_GLOBAL_FIELD_2] = __WB_UNKNOWN_GLOBAL_2,
+    [__WB_GLOBAL_FIELD_3] = __WB_UNKNOWN_GLOBAL_3,
+    [__WB_GLOBAL_FIELD_4] = __WB_UNKNOWN_GLOBAL_4,
+    [__WB_GLOBAL_FIELD_5] = __WB_UNKNOWN_GLOBAL_5,
+    [__WB_GLOBAL_FIELD_6] = __WB_UNKNOWN_GLOBAL_6,
+    [__WB_GLOBAL_FIELD_7] = __WB_UNKNOWN_GLOBAL_7,
+    [__WB_GLOBAL_FIELD_8] = __WB_UNKNOWN_GLOBAL_8,
+    [__WB_GLOBAL_FIELD_9] = __WB_UNKNOWN_GLOBAL_9,
+    [__WB_GLOBAL_FIELD_10] = __WB_UNKNOWN_GLOBAL_10
 }, {
    __index = function(t,k,v)
-       local MarkerConstant = ""__IB1_CONSTANT_INDEX__""
-       local PersistentStacks = __IB1_GLOBAL_FOR_PERSISTENT_STACKS__
-       local PROTOTYPE_ID = __IB1_GLOBAL_FOR_PROTOTYPE_ID__
+       local MarkerConstant = ""__WB_CONSTANT_INDEX__""
+       local PersistentStacks = __WB_GLOBAL_FOR_PERSISTENT_STACKS__
+       local PROTOTYPE_ID = __WB_GLOBAL_FOR_PROTOTYPE_ID__
        local PersistentStack = PersistentStacks[PROTOTYPE_ID]
        local Env = PersistentStack[252]
 
@@ -1061,8 +1061,8 @@ local string_cache_move = SharedCache;
    end
 })
 
-__IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
-                : "__IB1_GLOBAL_FOR_ENVIRONMENT__ = Env"));
+__WB_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
+                : "__WB_GLOBAL_FOR_ENVIRONMENT__ = Env"));
 
             var ATList = GetChunkRepresentation(Str);
 
@@ -1077,7 +1077,7 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
             var getEnvironment = ATList.Instructions.First(x =>
             x.OpCode is Opcode.GetGlobal &&
-            ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_ENVIRONMENT__");
+            ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_ENVIRONMENT__");
             getEnvironment.OpCode = Opcode.GetFEnv;
 
             var getCache = ATList.Instructions.First(x =>
@@ -1087,7 +1087,7 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
             var setEnvironment = ATList.Instructions.First(x =>
                 x.OpCode is Opcode.SetGlobal &&
-                ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_ENVIRONMENT__");
+                ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_ENVIRONMENT__");
             setEnvironment.OpCode = Opcode.SetFenv;
 
             ATList.Constants[getEnvironment.B].TamperConstant = true;
@@ -1099,7 +1099,7 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
             var getPersistentStacks = ATList.Instructions.First(x =>
                x.OpCode is Opcode.GetGlobal &&
-               ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_PERSISTENT_STACKS__");
+               ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_PERSISTENT_STACKS__");
             getPersistentStacks.OpCode = Opcode.PushStackPersistent;
 
             ATList.Constants[getPersistentStacks.B].TamperConstant = true;
@@ -1107,7 +1107,7 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
             var loadPrototypeId = ATList.Instructions.First(x =>
                 x.OpCode is Opcode.GetGlobal &&
-                ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_PROTOTYPE_ID__");
+                ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_PROTOTYPE_ID__");
             loadPrototypeId.OpCode = Opcode.LoadN;
             loadPrototypeId.InstructionType = InstructionType.ABx;
 
@@ -1116,7 +1116,7 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
             var getStack = ATList.Instructions.First(x =>
                 x.OpCode is Opcode.GetGlobal &&
-                ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_THE_STACK__");
+                ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_THE_STACK__");
             getStack.OpCode = Opcode.PushStack;
 
             ATList.Constants[getStack.B].TamperConstant = true;
@@ -1124,7 +1124,7 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
             var getInstructions = ATList.Instructions.First(x =>
                 x.OpCode is Opcode.GetGlobal &&
-                ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_INSTRUCTIONS__");
+                ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_INSTRUCTIONS__");
             getInstructions.OpCode = Opcode.PushInsts;
 
             ATList.Constants[getInstructions.B].TamperConstant = true;
@@ -1132,7 +1132,7 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
             var getConstants = ATList.Instructions.First(x =>
                 x.OpCode is Opcode.GetGlobal &&
-                ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_CONSTANTS__");
+                ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_CONSTANTS__");
             getConstants.OpCode = Opcode.PushConsts;
 
             ATList.Constants[getConstants.B].TamperConstant = true;
@@ -1140,28 +1140,28 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
             var getCodeAndPerm = ATList.Instructions.First(x =>
                 x.OpCode is Opcode.GetGlobal &&
-                ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_CODE_AND_PERM__");
+                ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_CODE_AND_PERM__");
             getCodeAndPerm.OpCode = Opcode.PushCodeAndPerm;
             ATList.Constants[getCodeAndPerm.B].TamperConstant = true;
             ATList.Constants[getCodeAndPerm.B].Data = "sys_cap";
 
             var getVMInternal = ATList.Instructions.First(x =>
                 x.OpCode is Opcode.GetGlobal &&
-                ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_VM_INTERNAL__");
+                ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_VM_INTERNAL__");
             getVMInternal.OpCode = Opcode.PushVMInternal;
             ATList.Constants[getVMInternal.B].TamperConstant = true;
             ATList.Constants[getVMInternal.B].Data = "sys_vmi";
 
             var getVMDecryptor = ATList.Instructions.First(x =>
                 x.OpCode is Opcode.GetGlobal &&
-                ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_VM_DECRYPTOR__");
+                ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_VM_DECRYPTOR__");
             getVMDecryptor.OpCode = Opcode.PushDecryptor;
             ATList.Constants[getVMDecryptor.B].TamperConstant = true;
             ATList.Constants[getVMDecryptor.B].Data = "sys_dec";
 
             int gateIdx = ATList.Instructions.FindIndex(x =>
                 x.OpCode is Opcode.GetGlobal &&
-                ATList.Constants[x.B].Data is "__IB1_GLOBAL_FOR_GATE_SWITCH__");
+                ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_GATE_SWITCH__");
             var getGateInst = ATList.Instructions[gateIdx];
             ATList.Constants[getGateInst.B].TamperConstant = true;
             ATList.Constants[getGateInst.B].Data = "sys_gate";
@@ -1202,7 +1202,7 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
                 if (proto.Instructions[0] is { OpCode: Opcode.SetGlobal } setGlobal
                     && proto.Instructions[1] is { OpCode: Opcode.Jmp }
                     && proto.Instructions[2] is { OpCode: Opcode.Return }
-                    && setGlobal.ConstantReference is { Data: "__IB1_GLOBAL_FOR_NEWSTACK__" } constant)
+                    && setGlobal.ConstantReference is { Data: "__WB_GLOBAL_FOR_NEWSTACK__" } constant)
                 {
                     setGlobal.OpCode = Opcode.NewStack;
                     setGlobal.A = 0;
@@ -1224,27 +1224,27 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
                     var globalField = ATList.Instructions.First(x =>
                         x.OpCode is Opcode.GetGlobal &&
-                        (string)ATList.Constants[x.B].Data! == $"__IB1_GLOBAL_FIELD_{i + 1}");
+                        (string)ATList.Constants[x.B].Data! == $"__WB_GLOBAL_FIELD_{i + 1}");
                     globalField.OpCode = Opcode.LoadConst;
                     ATList.Constants[globalField.B].Data = lPrototype.ObfuscatedEnvironmentNames[global];
 
                     var globalValue = ATList.Instructions.First(x =>
                         x.OpCode is Opcode.GetGlobal &&
-                        (string)ATList.Constants[x.B].Data! == $"__IB1_UNKNOWN_GLOBAL_{i + 1}");
+                        (string)ATList.Constants[x.B].Data! == $"__WB_UNKNOWN_GLOBAL_{i + 1}");
                     ATList.Constants[globalValue.B].Data = global;
                 }
 
                 var indexPrototype = ATList.Functions.First(proto =>
-                    proto.Constants.Count > 0 && proto.Constants[0].Data is "__IB1_CONSTANT_INDEX__");
+                    proto.Constants.Count > 0 && proto.Constants[0].Data is "__WB_CONSTANT_INDEX__");
 
                 var getPersistentStacks2 = indexPrototype.Instructions.First(x =>
                     x.OpCode is Opcode.GetGlobal &&
-                    indexPrototype.Constants[x.B].Data is "__IB1_GLOBAL_FOR_PERSISTENT_STACKS__");
+                    indexPrototype.Constants[x.B].Data is "__WB_GLOBAL_FOR_PERSISTENT_STACKS__");
                 getPersistentStacks2.OpCode = Opcode.PushStackPersistent;
 
                 var loadPrototypeId2 = indexPrototype.Instructions.First(x =>
                     x.OpCode is Opcode.GetGlobal &&
-                    indexPrototype.Constants[x.B].Data is "__IB1_GLOBAL_FOR_PROTOTYPE_ID__");
+                    indexPrototype.Constants[x.B].Data is "__WB_GLOBAL_FOR_PROTOTYPE_ID__");
                 loadPrototypeId2.OpCode = Opcode.LoadN;
                 loadPrototypeId2.InstructionType = InstructionType.ABx;
 
@@ -1390,7 +1390,7 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
             var gateBlobConstant = new Constant
             {
                 Type = ConstantType.String,
-                Data = "__IB1_GATE_BLOB__",
+                Data = "__WB_GATE_BLOB__",
                 IsGateBlob = true,
                 TamperConstant = true
             };
@@ -1416,7 +1416,7 @@ __IB1_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
         foreach (var proto in lPrototype.Functions)
         {
-            if (EmbeddedChunks.Contains(proto) || proto.Constants.Any(c => c.Data is "__WB_CACHE_GLOBAL__" || c.Data is "__IB1_CONSTANT_INDEX__"))
+            if (EmbeddedChunks.Contains(proto) || proto.Constants.Any(c => c.Data is "__WB_CACHE_GLOBAL__" || c.Data is "__WB_CONSTANT_INDEX__"))
             {
                 EmbeddedChunks.Add(proto);
                 continue;

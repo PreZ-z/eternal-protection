@@ -310,22 +310,22 @@ namespace WraithByte.Obfuscation.VM
 
             var tokenMap = new Dictionary<string, string>(24, StringComparer.Ordinal)
             {
-                ["__IB1_BYTECODE__"] = encodedBytecode,
-                ["__IB1_DISPATCH_TREE__"] = dispatchTree,
-                ["__IB1_UNPACK_PATH__"] = "{ " + string.Join(", ", _context.UnpackPath) + " }",
-                ["__IB1_TOKEN_PATH__"] = "{ " + string.Join(", ", _context.TokenPath) + " }",
-                ["__IB1_BUILD_SEED__"] = _context.BuildSeed.ToString(),
-                ["__IB1_LCG_PARAMS__"] = "{ " + string.Join(", ", _context.LcgParams) + " }",
-                ["__IB1_WIDE_KIND__"] = _context.WideKind.ToString(),
-                ["__IB1_MAIN_SALT__"] = _context.MainSalt.ToString(),
-                ["__IB1_MAIN_BASE__"] = _context.MainBase.ToString(),
-                ["__IB1_CONST_BOX_MAGIC__"] = ((_context.BuildSeed & 0x1FFFFFFFu) | 0x20000000u).ToString(),
-                ["__IB1_FNV_OFFSET__"] = _context.FnvOffset.ToString(),
-                ["__IB1_FNV_PRIME__"] = _context.FnvPrime.ToString(),
-                ["__IB1_CX_MUL__"] = _context.CxMul.ToString(),
-                ["__IB1_CX_ADD__"] = _context.CxAdd.ToString(),
-                ["__IB1_CX_RESET__"] = _context.CxReset.ToString(),
-                ["__IB1_PERM_TABLE__"] = "{ " + string.Join(", ", _context.PermMapping) + " }",
+                ["__WB_BYTECODE__"] = encodedBytecode,
+                ["__WB_DISPATCH_TREE__"] = dispatchTree,
+                ["__WB_UNPACK_PATH__"] = "{ " + string.Join(", ", _context.UnpackPath) + " }",
+                ["__WB_TOKEN_PATH__"] = "{ " + string.Join(", ", _context.TokenPath) + " }",
+                ["__WB_BUILD_SEED__"] = _context.BuildSeed.ToString(),
+                ["__WB_LCG_PARAMS__"] = "{ " + string.Join(", ", _context.LcgParams) + " }",
+                ["__WB_WIDE_KIND__"] = _context.WideKind.ToString(),
+                ["__WB_MAIN_SALT__"] = _context.MainSalt.ToString(),
+                ["__WB_MAIN_BASE__"] = _context.MainBase.ToString(),
+                ["__WB_CONST_BOX_MAGIC__"] = ((_context.BuildSeed & 0x1FFFFFFFu) | 0x20000000u).ToString(),
+                ["__WB_FNV_OFFSET__"] = _context.FnvOffset.ToString(),
+                ["__WB_FNV_PRIME__"] = _context.FnvPrime.ToString(),
+                ["__WB_CX_MUL__"] = _context.CxMul.ToString(),
+                ["__WB_CX_ADD__"] = _context.CxAdd.ToString(),
+                ["__WB_CX_RESET__"] = _context.CxReset.ToString(),
+                ["__WB_PERM_TABLE__"] = "{ " + string.Join(", ", _context.PermMapping) + " }",
                 ["OP_ENUM"] = opTokenMap["OP_ENUM"],
                 ["OP_Data"] = opTokenMap["OP_Data"],
                 ["OP_Bx"] = opTokenMap["OP_Bx"],
@@ -345,7 +345,7 @@ namespace WraithByte.Obfuscation.VM
             RegexOptions.Compiled);
 
         private static readonly Regex TemplateTokenRegex = new(
-            @"__IB1_(?:BYTECODE|DISPATCH_TREE|UNPACK_PATH|TOKEN_PATH|BUILD_SEED|LCG_PARAMS|WIDE_KIND|MAIN_SALT|MAIN_BASE|CONST_BOX_MAGIC|FNV_OFFSET|FNV_PRIME|CX_MUL|CX_ADD|CX_RESET|PERM_TABLE)__|OP_(?:ENUM|Data|Bx|A|B|C|E|F)",
+            @"__WB_(?:BYTECODE|DISPATCH_TREE|UNPACK_PATH|TOKEN_PATH|BUILD_SEED|LCG_PARAMS|WIDE_KIND|MAIN_SALT|MAIN_BASE|CONST_BOX_MAGIC|FNV_OFFSET|FNV_PRIME|CX_MUL|CX_ADD|CX_RESET|PERM_TABLE)__|OP_(?:ENUM|Data|Bx|A|B|C|E|F)",
             RegexOptions.Compiled);
 
         private sealed class OpDecoyVirtual : VOpcode
