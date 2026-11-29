@@ -1,5 +1,6 @@
 using Loretta.CodeAnalysis.Lua;
 using Loretta.CodeAnalysis.Lua.Syntax;
+using WraithByte.Bytecode;
 using WraithByte.Bytecode.IR;
 using System;
 using System.Collections.Generic;
