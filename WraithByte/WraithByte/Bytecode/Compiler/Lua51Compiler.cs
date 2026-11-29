@@ -429,10 +429,24 @@ namespace WraithByte.Compiler
 
         private void CompileWhile(WhileStatementSyntax wh)
         {
-            int loopTop = PC; // condition starts here
             var breaks = new List<Instruction>();
             int savedTop = _top;
 
+            // `while true do ... end` — emit unconditional backward JMP (JMP -1 for empty body).
+            // Native Lua 5.1 optimises this to a single JMP that targets itself.
+            if (wh.Condition is LiteralExpressionSyntax trueLit &&
+                trueLit.Kind() == SyntaxKind.TrueExpression)
+            {
+                int loopTop = PC;
+                CompileBlock(wh.Body.Statements, breaks);
+                var backJmp = EmitFwdJmp();
+                SetBwdJmp(backJmp, loopTop); // B = loopTop - backJmpPC - 1; for empty body → -1
+                foreach (var b in breaks) PatchHere(b);
+                SaveTop(savedTop);
+                return;
+            }
+
+            int condTop = PC; // condition starts here
             int condReg = CompileExprForReg(wh.Condition);
             Emit(Opcode.Test, condReg, 0, 0); // if truthy, skip JMP
             var exitJmp = EmitFwdJmp();
@@ -442,8 +456,8 @@ namespace WraithByte.Compiler
             CompileBlock(wh.Body.Statements, breaks);
 
             // backward jump to condition
-            var backJmp = EmitFwdJmp();
-            SetBwdJmp(backJmp, loopTop);
+            var backJmp2 = EmitFwdJmp();
+            SetBwdJmp(backJmp2, condTop);
 
             PatchHere(exitJmp);
             foreach (var b in breaks) PatchHere(b);
