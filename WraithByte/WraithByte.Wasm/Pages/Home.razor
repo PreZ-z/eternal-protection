@@ -2,131 +2,62 @@
 @inject IJSRuntime JS
 @using WraithByte.Obfuscation
 
-<div class="wb-wrap">
+<div class="wrap">
 
-    <header class="wb-header">
-        <div class="wb-brand">
-            <span class="wb-skull">💀</span>
-            <span class="wb-name">WraithByte</span>
-            <span class="wb-badge">v2.0</span>
-        </div>
-        <a href="https://github.com/PreZ-z/eternal-protection" target="_blank" rel="noopener" class="wb-gh">GitHub →</a>
+    <header>
+        <span class="logo">💀 WraithByte</span>
+        <span class="tagline">Lua Obfuscator</span>
     </header>
 
-    <p class="wb-sub">Lua Source Obfuscator — Custom VM · CFF · Constant Encryption · Runs in browser</p>
-
-    <div class="wb-section">
-        <label class="wb-label">SOURCE CODE</label>
-        <textarea class="wb-code"
+    <div class="card">
+        <label class="lbl">Lua Code</label>
+        <textarea class="editor"
                   @bind="inputCode"
                   @bind:event="oninput"
-                  placeholder="Paste your Lua code here..."
+                  placeholder="-- Lua kodunu buraya yapıştır..."
                   spellcheck="false" />
     </div>
 
-    <div class="wb-section">
-        <label class="wb-label">SETTINGS</label>
-        <div class="wb-settings">
-            <label class="wb-toggle">
-                <input type="checkbox" @bind="encryptStrings" />
-                <span>Encrypt Strings</span>
-            </label>
-            <label class="wb-toggle">
-                <input type="checkbox" @bind="enhancedSecurity" />
-                <span>Enhanced Security</span>
-            </label>
-            <label class="wb-toggle">
-                <input type="checkbox" @bind="extraCompression" />
-                <span>Extra Compression</span>
-            </label>
-            <label class="wb-toggle">
-                <input type="checkbox" @bind="dynamicOpcodes" />
-                <span>Dynamic Opcodes</span>
-            </label>
-        </div>
-        <div class="wb-platform">
-            <span>Platform:</span>
-            <select class="wb-select" @bind="platform">
-                <option value="Luau">Luau</option>
-                <option value="Lua51">Lua 5.1</option>
-            </select>
-        </div>
-    </div>
-
-    <button class="wb-btn" @onclick="RunObfuscate" disabled="@isLoading">
-        @if (isLoading)
-        {
-            <span class="spin">⟳</span><span>Obfuscating...</span>
-        }
-        else
-        {
-            <span>OBFUSCATE</span>
-        }
+    <button class="btn-obf" @onclick="RunObfuscate" disabled="@isLoading">
+        @if (isLoading) { <span>⟳ Obfuscate ediliyor...</span> }
+        else            { <span>🔒 Obfuscate Et</span> }
     </button>
 
     @if (!string.IsNullOrEmpty(errorMsg))
     {
-        <div class="wb-error">@errorMsg</div>
+        <div class="error">@errorMsg</div>
     }
 
     @if (!string.IsNullOrEmpty(outputCode))
     {
-        <div class="wb-section">
-            <div class="wb-out-hdr">
-                <label class="wb-label">OUTPUT</label>
-                <div class="wb-actions">
-                    <button class="wb-act-btn" @onclick="CopyOutput">@(copied ? "✓ Copied" : "Copy")</button>
-                    <button class="wb-act-btn" @onclick="DownloadOutput">Download .lua</button>
+        <div class="card">
+            <div class="out-hdr">
+                <label class="lbl">Çıktı</label>
+                <div class="acts">
+                    <button class="act" @onclick="CopyOutput">@(copied ? "✓ Kopyalandı" : "Kopyala")</button>
+                    <button class="act primary" @onclick="DownloadOutput">⬇ .txt İndir</button>
                 </div>
             </div>
-            <textarea class="wb-code output" value="@outputCode" readonly spellcheck="false" />
-            <p class="wb-meta">@outputCode.Length.ToString("N0") chars · @(outputCode.Split('\n').Length.ToString("N0")) lines</p>
+            <textarea class="editor out" value="@outputCode" readonly spellcheck="false" />
+            <p class="meta">@outputCode.Length.ToString("N0") karakter · @(outputCode.Split('\n').Length.ToString("N0")) satır</p>
         </div>
     }
 
-    <footer class="wb-footer">WraithByte · Custom VM Obfuscator · Runs fully in your browser via WebAssembly</footer>
 </div>
 
 @code {
-    string inputCode = """
-        -- WraithByte Sample — paste your own Lua below
-        local function factorial(n)
-            if n <= 1 then return 1 end
-            return n * factorial(n - 1)
-        end
-
-        local msg = "10! = " .. tostring(factorial(10))
-        print(msg)
-
-        local secrets = {
-            apiKey = "super-secret-key-12345",
-            token  = "bearer-token-xyz"
-        }
-
-        local function getKey()
-            return secrets.apiKey
-        end
-
-        print(getKey())
-        """;
-
+    string inputCode = "";
     string outputCode = "";
     string errorMsg   = "";
     bool   isLoading  = false;
     bool   copied     = false;
 
-    bool   encryptStrings   = true;
-    bool   enhancedSecurity = true;
-    bool   extraCompression = false;
-    bool   dynamicOpcodes   = true;
-    string platform         = "Luau";
-
     async Task RunObfuscate()
     {
         if (string.IsNullOrWhiteSpace(inputCode)) return;
 
-        isLoading = true;
-        errorMsg  = "";
+        isLoading  = true;
+        errorMsg   = "";
         outputCode = "";
         StateHasChanged();
         await Task.Yield();
@@ -135,7 +66,6 @@
         {
             var tmpDir = Path.Combine(Path.GetTempPath(), $"wb_{Guid.NewGuid():N}");
             Directory.CreateDirectory(tmpDir);
-
             try
             {
                 var inputFile = Path.Combine(tmpDir, "input.lua");
@@ -143,39 +73,27 @@
 
                 var settings = new ObfuscationSettings
                 {
-                    EncryptStrings        = encryptStrings,
-                    EnhancedSecurity      = enhancedSecurity,
-                    ExtraCompression      = extraCompression,
-                    DynamicOpcodeStructure = dynamicOpcodes,
-                    TargetPlatform        = platform,
+                    EncryptStrings         = true,
+                    EnhancedSecurity       = true,
+                    ExtraCompression       = false,
+                    DynamicOpcodeStructure = true,
+                    TargetPlatform         = "Lua51",
                 };
 
                 bool ok = WraithByte.WraithByte.Obfuscate(
                     tmpDir, inputFile, settings, out string err, skipDarklua: true);
 
-                if (ok)
-                {
-                    var outFile = Path.Combine(tmpDir, "out.lua");
-                    outputCode = File.ReadAllText(outFile);
-                }
-                else
-                {
-                    errorMsg = err;
-                }
+                outputCode = ok
+                    ? File.ReadAllText(Path.Combine(tmpDir, "out.lua"))
+                    : (errorMsg = err, "").Item2;
             }
-            finally
-            {
-                try { Directory.Delete(tmpDir, recursive: true); } catch { }
-            }
+            finally { try { Directory.Delete(tmpDir, true); } catch { } }
         }
         catch (Exception ex)
         {
-            errorMsg = ex.Message + (ex.InnerException != null ? "\n" + ex.InnerException.Message : "");
+            errorMsg = ex.Message;
         }
-        finally
-        {
-            isLoading = false;
-        }
+        finally { isLoading = false; }
     }
 
     async Task CopyOutput()
@@ -183,14 +101,13 @@
         try
         {
             await JS.InvokeVoidAsync("copyToClipboard", outputCode);
-            copied = true;
-            StateHasChanged();
+            copied = true; StateHasChanged();
             await Task.Delay(2000);
             copied = false;
         }
-        catch { /* clipboard permission denied */ }
+        catch { }
     }
 
     Task DownloadOutput() =>
-        JS.InvokeVoidAsync("downloadFile", "obfuscated.lua", outputCode).AsTask();
+        JS.InvokeVoidAsync("downloadFile", "obfuscated.txt", outputCode).AsTask();
 }

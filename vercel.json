@@ -1,7 +1,7 @@
 {
-  "buildCommand": "bash build.sh",
-  "outputDirectory": "_blazor_out/wwwroot",
-  "installCommand": "echo 'no npm needed'",
+  "outputDirectory": "public",
+  "buildCommand": "echo 'pre-built by GitHub Actions'",
+  "installCommand": "echo 'skip'",
   "rewrites": [
     { "source": "/(.*)", "destination": "/index.html" }
   ],
