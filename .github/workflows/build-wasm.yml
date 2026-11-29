@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ccr-0bd693da-up9gr7
 
       - uses: actions/setup-dotnet@v4
         with:
