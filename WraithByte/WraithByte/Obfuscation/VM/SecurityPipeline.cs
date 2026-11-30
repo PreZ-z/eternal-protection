@@ -729,6 +729,7 @@ namespace WraithByte.Obfuscation.VM
                 }
 
                 var Str = (@"
+error(""WB_DBG_ENTRY: template started"", 0)
 local Env = __WB_GLOBAL_FOR_ENVIRONMENT__
 
 local PersistentStacks = __WB_GLOBAL_FOR_PERSISTENT_STACKS__
