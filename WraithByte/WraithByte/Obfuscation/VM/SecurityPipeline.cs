@@ -824,25 +824,96 @@ do
         local __dgi = debug and debug.getinfo
         local __dgu = debug and debug.getupvalue
 
-        if rawget(_G, ""DEX_N"") ~= nil then __s = false end
-        if rawget(_G, ""__DEX_UD_MT__"") ~= nil then __s = false end
-        if rawget(_G, ""LUNR_REAL_G"") ~= nil then __s = false end
-        if rawget(_G, ""LUNR_FIDELITY"") ~= nil then __s = false end
-        if rawget(_G, ""LUNR_IDENTITY"") ~= nil then __s = false end
-        if rawget(_G, ""LUNR_USERID"") ~= nil then __s = false end
-        if rawget(_G, ""LUNR_ORIGINAL_LOAD"") ~= nil then __s = false end
-        if rawget(_G, ""LUNR_real_pcall"") ~= nil then __s = false end
-        if rawget(_G, ""LUNR_real_xpcall"") ~= nil then __s = false end
-        if rawget(_G, ""LUNR_LAST_TRACE"") ~= nil then __s = false end
-        if rawget(_G, ""LUNR_BUFFER_LIB"") ~= nil then __s = false end
-        if rawget(_G, ""__EternalHostIoLocked"") ~= nil then __s = false end
-        if rawget(_G, ""__EternalPendingHostWrites"") ~= nil then __s = false end
-        if rawget(_G, ""__EternalHostIoRefusals"") ~= nil then __s = false end
-        if rawget(_G, ""QuantizeFloat32"") ~= nil then __s = false end
-        if rawget(_G, ""__EternalSafeHostWrite"") ~= nil then __s = false end
-        if rawget(_G, ""__EternalFlushPendingHostWrites"") ~= nil then __s = false end
-        if rawget(_G, ""SafeStringLibrary"") ~= nil then __s = false end
-        if rawget(_G, ""FileSystem"") ~= nil then __s = false end
+        pcall(function()
+            if typeof then
+                if typeof(game.DescendantAdded) ~= ""RBXScriptSignal"" then __s = false end
+            end
+        end)
+        pcall(function()
+            if typeof then
+                local conn = game.DescendantAdded:Connect(function() end)
+                if typeof(conn) ~= ""RBXScriptConnection"" then __s = false end
+                conn:Disconnect()
+            end
+        end)
+        pcall(function()
+            if typeof then
+                local ei = Enum.Material.SmoothPlastic
+                if typeof(ei) ~= ""EnumItem"" then __s = false end
+                if ei.Value ~= 272 then __s = false end
+                if ei.Name ~= ""SmoothPlastic"" then __s = false end
+                if typeof(Enum.Material) ~= ""Enum"" then __s = false end
+            end
+        end)
+        pcall(function()
+            if Enum.Material.Plastic.Value ~= 256 then __s = false end
+            if Enum.NormalId.Top.Value ~= 1 then __s = false end
+            if Enum.NormalId.Front.Value ~= 5 then __s = false end
+            if Enum.EasingStyle.Bounce.Value ~= 6 then __s = false end
+            if Enum.PartType.Ball.Value ~= 0 then __s = false end
+            if Enum.PartType.Block.Value ~= 1 then __s = false end
+        end)
+        pcall(function()
+            if not workspace:IsA(""WorldRoot"") then __s = false end
+            if workspace:IsA(""BasePart"") then __s = false end
+            if not workspace:IsA(""Model"") then __s = false end
+            if not workspace:IsA(""PVInstance"") then __s = false end
+            if not game:IsA(""DataModel"") then __s = false end
+            if not game:IsA(""ServiceProvider"") then __s = false end
+            if game:IsA(""WorldRoot"") then __s = false end
+        end)
+        pcall(function()
+            local ok1, s1 = pcall(function() return game:GetService(""RunService"") end)
+            local ok2, s2 = pcall(function() return game:GetService(""RunService"") end)
+            if ok1 and ok2 then
+                if not rawequal(s1, s2) then __s = false end
+                if s1.ClassName ~= ""RunService"" then __s = false end
+            end
+        end)
+        pcall(function()
+            local ok1, ws = pcall(function() return game:FindFirstChildOfClass(""Workspace"") end)
+            if ok1 then
+                if not rawequal(ws, workspace) then __s = false end
+            end
+        end)
+        pcall(function()
+            local ok1, folder = pcall(Instance.new, ""Folder"")
+            if ok1 then
+                folder.Parent = workspace
+                local ok2, r1 = pcall(function() return folder:IsDescendantOf(workspace) end)
+                local ok3, r2 = pcall(function() return folder:IsDescendantOf(game) end)
+                if ok2 and ok3 then
+                    if not (r1 and r2) then __s = false end
+                end
+                local ok4, anc = pcall(function() return folder:FindFirstAncestorWhichIsA(""DataModel"") end)
+                if ok4 and anc ~= game then __s = false end
+                pcall(function() folder:Destroy() end)
+            end
+        end)
+        pcall(function()
+            local ok1, be = pcall(Instance.new, ""BindableEvent"")
+            if ok1 then
+                local conn = be.Event:Connect(function() end)
+                if typeof then
+                    if typeof(conn) ~= ""RBXScriptConnection"" then __s = false end
+                end
+                conn:Disconnect()
+                be:Destroy()
+            end
+        end)
+        pcall(function()
+            local ok1, part = pcall(Instance.new, ""Part"")
+            if ok1 then
+                local m = part.Material
+                if typeof then
+                    if typeof(m) ~= ""EnumItem"" then __s = false end
+                end
+                if not rawequal(m, Enum.Material.SmoothPlastic) then __s = false end
+                local sz = part.Size
+                if sz.X ~= 4 or sz.Y ~= 1 or sz.Z ~= 2 then __s = false end
+                pcall(function() part:Destroy() end)
+            end
+        end)
 
         pcall(function()
             if type(game) ~= ""userdata"" then __s = false end
