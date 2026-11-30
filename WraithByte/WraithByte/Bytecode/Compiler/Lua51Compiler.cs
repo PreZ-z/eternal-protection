@@ -1209,13 +1209,40 @@ namespace WraithByte.Compiler
             {
                 case FunctionCallExpressionSyntax call:
                 {
-                    // Re-emit as multi-return call
                     int fr = dest;
                     int fr2 = CompileExprImpl(call.Expression, fr);
                     if (fr2 != fr) Emit(Opcode.Move, fr, fr2);
                     if (_top <= fr) _top = fr + 1;
                     var args = GetArgExprs(call.Argument);
-                    int B = args.Count + 1; // simplified: fixed arg count
+                    int nArgs = args.Count;
+                    int B;
+                    if (nArgs == 0)
+                    {
+                        B = 1;
+                    }
+                    else
+                    {
+                        for (int i = 0; i < nArgs - 1; i++)
+                        {
+                            int d = fr + 1 + i;
+                            while (_top <= d) { _top++; if (_top > _chunk.StackSize) _chunk.StackSize = (byte)_top; }
+                            int r = CompileExprImpl(args[i], d);
+                            if (r != d) Emit(Opcode.Move, d, r);
+                        }
+                        int lastD = fr + nArgs;
+                        while (_top <= lastD) { _top++; if (_top > _chunk.StackSize) _chunk.StackSize = (byte)_top; }
+                        if (IsMultiReturn(args[^1]))
+                        {
+                            CompileExprMulti(args[^1], lastD, 0);
+                            B = 0;
+                        }
+                        else
+                        {
+                            int r = CompileExprImpl(args[^1], lastD);
+                            if (r != lastD) Emit(Opcode.Move, lastD, r);
+                            B = nArgs + 1;
+                        }
+                    }
                     Emit(Opcode.Call, fr, B, C);
                     break;
                 }
@@ -1229,8 +1256,38 @@ namespace WraithByte.Compiler
                     var si = Emit(Opcode.Self, fr, objR, 0);
                     si.KCReference = mk;
                     FreeIfTemp(objR);
+                    _top = fr + 2;
+                    if (_top > _chunk.StackSize) _chunk.StackSize = (byte)_top;
                     var args = GetArgExprs(mcall.Argument);
-                    int B = args.Count + 2;
+                    int nMArgs = args.Count;
+                    int B;
+                    if (nMArgs == 0)
+                    {
+                        B = 2;
+                    }
+                    else
+                    {
+                        for (int i = 0; i < nMArgs - 1; i++)
+                        {
+                            int d = fr + 2 + i;
+                            while (_top <= d) { _top++; if (_top > _chunk.StackSize) _chunk.StackSize = (byte)_top; }
+                            int r = CompileExprImpl(args[i], d);
+                            if (r != d) Emit(Opcode.Move, d, r);
+                        }
+                        int lastD = fr + 1 + nMArgs;
+                        while (_top <= lastD) { _top++; if (_top > _chunk.StackSize) _chunk.StackSize = (byte)_top; }
+                        if (IsMultiReturn(args[^1]))
+                        {
+                            CompileExprMulti(args[^1], lastD, 0);
+                            B = 0;
+                        }
+                        else
+                        {
+                            int r = CompileExprImpl(args[^1], lastD);
+                            if (r != lastD) Emit(Opcode.Move, lastD, r);
+                            B = nMArgs + 2;
+                        }
+                    }
                     Emit(Opcode.Call, fr, B, C);
                     break;
                 }
