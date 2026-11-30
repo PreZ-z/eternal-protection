@@ -4,6 +4,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <AssemblyName>WraithByte</AssemblyName>
+    <PackageId>WraithByte.Core</PackageId>
     <RootNamespace>WraithByte</RootNamespace>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
