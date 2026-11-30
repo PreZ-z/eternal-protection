@@ -1,4 +1,5 @@
 using WraithByte.Bytecode;
+using WraithByte.Obfuscation.Encryption;
 using WraithByte.Bytecode.IR;
 using WraithByte.Extensions;
 using System;
@@ -45,13 +46,16 @@ namespace WraithByte.Obfuscation
         public long CheckConst1, CheckConst2, CheckConst3;
     }
 
-    public class ObfuscationContext
+    public class ObfuscationContext : IDisposable
     {
         public const long GateModulus = 2092620667L;
         public const uint GateMagic = 1327480858u;
         public const uint VMInternalDecryptorKey = 28323167u;
         public const int HashModulus = 2147483647;
 
+        public AuthenticatedEncryption Cipher { get; }
+        public void Dispose() => Cipher.Dispose();
+        public List<string> LayoutDescriptions { get; } = new();
         public Chunk HeadChunk;
         public ChunkStep[] ChunkSteps;
         public InstructionStep1[] InstructionSteps1;
@@ -84,8 +88,6 @@ namespace WraithByte.Obfuscation
 
         public int[] PermMapping = { 1, 2, 3, 4, 5, 6, 7, 8 };
 
-        public Dictionary<string, string> VmVarNames;
-
         public ObfuscationContext(Chunk chunk)
         {
             HeadChunk = chunk;
@@ -111,6 +113,7 @@ namespace WraithByte.Obfuscation
             IXorKey2 = RandomNumberGenerator.GetInt32(1, 256);
 
             BuildSeed = NextU32(nonZero: true);
+            Cipher = new AuthenticatedEncryption(BuildSeed);
             MainSalt = (uint)RandomNumberGenerator.GetInt32(100, 1000000);
             MainBase = NextU32();
             WideKind = RandomNumberGenerator.GetInt32(2, 16);
@@ -146,43 +149,6 @@ namespace WraithByte.Obfuscation
             SlotTags = tagPool.ToArray();
 
             GateConfig = BuildGateFoldConfig();
-            VmVarNames = BuildVmVarNames();
-        }
-
-        private static string GenVmIdent(HashSet<string> used)
-        {
-            string id;
-            do
-            {
-                var buf = new byte[4];
-                RandomNumberGenerator.Fill(buf);
-                id = "v" + Convert.ToHexString(buf).ToLower();
-            } while (!used.Add(id));
-            return id;
-        }
-
-        private static Dictionary<string, string> BuildVmVarNames()
-        {
-            var used = new HashSet<string>();
-            string G() => GenVmIdent(used);
-            return new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["Stk"]      = G(),
-                ["InstrPoint"] = G(),
-                ["Top"]      = G(),
-                ["_pc"]      = G(),
-                ["Enum"]     = G(),
-                ["Const"]    = G(),
-                ["Lupvals"]  = G(),
-                ["Col_Enum"] = G(),
-                ["Col_A"]    = G(),
-                ["Col_B"]    = G(),
-                ["Col_C"]    = G(),
-                ["Col_Bx"]   = G(),
-                ["Col_E"]    = G(),
-                ["Col_F"]    = G(),
-                ["Col_Data"] = G(),
-            };
         }
 
         public static long GateFold(long w, long a, long result, long b, long c)

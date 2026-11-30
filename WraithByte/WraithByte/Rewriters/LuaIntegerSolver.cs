@@ -9,23 +9,6 @@ public class LuaIntegerSolver : LuaSyntaxRewriter
 {
     public override SyntaxNode VisitTableConstructorExpression(TableConstructorExpressionSyntax node)
     {
-        if (node.Kind() == SyntaxKind.HashToken)
-        {
-            var ctor = node.Fields;
-
-            bool canOptimize = true;
-
-            for (int i = 0; i < ctor.Count; i++)
-            {
-                var field = ctor[i];
-
-                if (field != null)
-                {
-                    canOptimize = false;
-                    break;
-                }
-            }
-        }
         return base.VisitTableConstructorExpression(node).ConstantFold(ConstantFoldingOptions.All); ;
     }
 

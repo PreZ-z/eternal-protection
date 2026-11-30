@@ -133,6 +133,7 @@ namespace WraithByte.Bytecode.IR
         public Chunk Chunk;
         public object[] RefOperands = { null, null, null };
 
+        public bool IsUserCode;
         public bool Untouched = false;
 
         public Instruction(Instruction other)
@@ -193,7 +194,7 @@ namespace WraithByte.Bytecode.IR
                         else
                             B = Chunk.InstructionMap[InstructionReference] - PC - 1;
                     }
-                    catch (Exception e) { }
+                    catch (Exception) { }
 
                     break;
 
@@ -204,7 +205,7 @@ namespace WraithByte.Bytecode.IR
                     {
                         B = Chunk.FunctionMap[PrototypeReference];
                     }
-                    catch (Exception e)
+                    catch (Exception)
                     {
                     }
                     break;
@@ -234,6 +235,7 @@ namespace WraithByte.Bytecode.IR
 
         public void SetupReferences()
         {
+            if (InstructionType == InstructionType.Data) return;
             switch (OpCode)
             {
                 case Opcode.LoadConst:
@@ -249,7 +251,7 @@ namespace WraithByte.Bytecode.IR
                     {
                         InstructionReference = Chunk.Instructions[Chunk.InstructionMap[this] + B + 1];
                     }
-                    catch (Exception e) { }
+                    catch (Exception) { }
                     break;
 
                 case Opcode.Closure:
@@ -273,13 +275,13 @@ namespace WraithByte.Bytecode.IR
                         if (!HasLinkedInstruction && B > 255)
                             KBReference = Chunk.Constants[B - 256];
                     }
-                    catch (Exception e) { }
+                    catch (Exception) { }
                     try
                     {
                         if (!HasLinkedInstruction && C > 255)
                             KCReference = Chunk.Constants[C - 256];
                     }
-                    catch (Exception e) { }
+                    catch (Exception) { }
                     break;
             }
         }

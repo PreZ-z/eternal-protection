@@ -11,50 +11,42 @@ namespace WraithByte.Obfuscation.Encryption
     {
         public int[] Table;
         public int SLen = 0;
-
         public string Name;
+        // Per-build positional scramble constants (PosMul odd 1-255, PosAdd 0-255)
+        public int PosMul;
+        public int PosAdd;
 
         public string XorString(byte key, string input)
         {
             var sb = new StringBuilder(input.Length);
-
             foreach (var c in input)
                 sb.Append((char)((byte)c ^ key));
-
-            var result = sb.ToString();
-
-            return result;
+            return sb.ToString();
         }
 
         public string Encrypt(byte[] bytes)
         {
             List<byte> encrypted = new List<byte>();
-
             int L = Table.Length;
-
             for (var index = 0; index < bytes.Length; index++)
             {
                 int pos = index + 1;
-                byte posTerm = (byte)((pos * 7 + 13) % 256);
+                byte posTerm = (byte)((pos * PosMul + PosAdd) % 256);
                 encrypted.Add((byte)(bytes[index] ^ Table[index % L] ^ posTerm));
             }
-
-            return $"(DecryptStringForm(\"{string.Join("", Table.Select(t => "\\" + t.ToString()))}\",\"{string.Join("", encrypted.Select(t => "\\" + t.ToString()))}\",{Table.Length}))";
+            return $"(DecryptStringForm(\"{string.Join("", Table.Select(t => "\\" + t.ToString()))}\",\"{string.Join("", encrypted.Select(t => "\\" + t.ToString()))}\",{Table.Length},{PosMul},{PosAdd}))";
         }
 
         public string EncryptCiphertext(byte[] bytes)
         {
             List<byte> encrypted = new List<byte>();
-
             int L = Table.Length;
-
             for (var index = 0; index < bytes.Length; index++)
             {
                 int pos = index + 1;
-                byte posTerm = (byte)((pos * 7 + 13) % 256);
+                byte posTerm = (byte)((pos * PosMul + PosAdd) % 256);
                 encrypted.Add((byte)(bytes[index] ^ Table[index % L] ^ posTerm));
             }
-
             return "\"" + string.Join("", encrypted.Select(t => "\\" + t.ToString())) + "\"";
         }
 
@@ -62,10 +54,13 @@ namespace WraithByte.Obfuscation.Encryption
 
         public Decryptor(string name, int maxLen)
         {
-            Random r = new Random();
-
             Name = name;
-            Table = Enumerable.Repeat(0, maxLen).Select(i => r.Next(0, 256)).ToArray();
+            var buf = new byte[maxLen];
+            RandomNumberGenerator.Fill(buf);
+            Table = buf.Select(b => (int)b).ToArray();
+            // Odd multiplier 1-255, random addend 0-255
+            PosMul = RandomNumberGenerator.GetInt32(0, 128) * 2 + 1;
+            PosAdd = RandomNumberGenerator.GetInt32(0, 256);
         }
     }
 
@@ -254,6 +249,8 @@ namespace WraithByte.Obfuscation.Encryption
             public int KeyLength = 0;
             public string CiphertextTable = "";
             public bool HasStrings = false;
+            public int PosMul = 7;
+            public int PosAdd = 13;
         }
 
         public static StringEncryptionResult EncryptByteListStructured(ObfuscationSettings settings, List<byte[]> byteList)
@@ -288,6 +285,8 @@ namespace WraithByte.Obfuscation.Encryption
 
             res.KeyString = dec.KeyString;
             res.KeyLength = dec.Table.Length;
+            res.PosMul = dec.PosMul;
+            res.PosAdd = dec.PosAdd;
             res.CiphertextTable = string.Join(",", encryptedItems);
             return res;
         }

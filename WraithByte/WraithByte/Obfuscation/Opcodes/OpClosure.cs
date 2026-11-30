@@ -9,7 +9,7 @@ namespace WraithByte.Obfuscation.Opcodes
 local C = Inst[OP_C];
 local ClosurePc = InstrPoint;
 InstrPoint = InstrPoint + C;
-Stk[Inst[OP_A]] = ClosureFactory(Inst[OP_B] + 1, ClosurePc, Enum, Stk, Upvalues, UvBase, Lupvals, Env);
+Stk[Inst[OP_A]] = ClosureFactory(Inst[OP_B] + 1, ClosurePc, Inst[OP_ENUM], Stk, Upvalues, UvBase, Lupvals, Env);
 ";
 
         public override bool IsInstruction(Instruction instruction)
@@ -36,7 +36,7 @@ Stk[Inst[OP_A]] = ClosureFactory(Inst[OP_B] + 1, ClosurePc, Enum, Stk, Upvalues,
 
     public class OpClosureNU : VOpcode
     {
-        public override string OverrideString { get; set; } = "Stk[Inst[OP_A]]=ClosureFactory(Inst[OP_B]+1,InstrPoint,Enum,nil,nil,UvBase,nil,Env);";
+        public override string OverrideString { get; set; } = "Stk[Inst[OP_A]]=ClosureFactory(Inst[OP_B]+1,InstrPoint,Inst[OP_ENUM],nil,nil,UvBase,nil,Env);";
 
         public override bool IsInstruction(Instruction instruction)
         {

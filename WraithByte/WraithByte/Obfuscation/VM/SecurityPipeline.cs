@@ -65,8 +65,7 @@ namespace WraithByte.Obfuscation.VM
         public Chunk GetChunkRepresentation(string input)
         {
 
-            var des = new Deserializer(LuaCompiler.Compile(input));
-            var ATList = des.DecodeFile();
+            var ATList = Lua51Compiler.CompileToChunk(input);
 
             ATList.Instructions.Remove(ATList.Instructions.Last());
 
@@ -178,16 +177,24 @@ namespace WraithByte.Obfuscation.VM
                 }
             }
 
+            // Lua interns string constants. A global name may be the SAME object
+            // as a source string literal, so aliasing must never mutate that object.
+            var globalAliases = new Dictionary<string, Constant>(StringComparer.Ordinal);
             foreach (var instruction in obfuscatedGlobalInstructions)
             {
-                instruction.ObfuscatedBy = instruction; 
+                instruction.ObfuscatedBy = instruction;
                 instruction.ObfuscationType = ObfuscationType.ObfuscatedGlobal;
-
-                var constant = prototype.Constants[instruction.B];
-
-                if (prototype.ObfuscatedEnvironmentNames.TryGetValue((string)constant.Data!, out var obfuscatedGlobalName))
+                var original = instruction.ConstantReference ?? prototype.Constants[instruction.B];
+                if (original.Data is string name && prototype.ObfuscatedEnvironmentNames.TryGetValue(name, out var alias))
                 {
-                    constant.Data = obfuscatedGlobalName;
+                    if (!globalAliases.TryGetValue(name, out var constant))
+                    {
+                        constant = new Constant { Type = ConstantType.String, Data = alias };
+                        globalAliases.Add(name, constant);
+                        prototype.Constants.Add(constant);
+                    }
+                    instruction.ConstantReference = constant;
+                    instruction.B = prototype.Constants.IndexOf(constant);
                 }
             }
 
@@ -714,7 +721,7 @@ namespace WraithByte.Obfuscation.VM
                 lPrototype.UpdateMappings();
 
                 var cfg = context.GateConfig;
-                uint constBoxMagic = (context.BuildSeed & 0x1FFFFFFFu) | 0x20000000u;
+
 
                 string BuildFoldRound(int round)
                 {
@@ -744,11 +751,11 @@ if PersistentStack then
     stack = PersistentStack;
     while true do end
 else
-    PersistentStack = { [252] = Env }
+    PersistentStack = { [252] = Env, [249] = ObfuscatedNames }
     PersistentStacks[PROTOTYPE_ID] = PersistentStack
 end
 
-local SharedCache = __WB_CACHE_GLOBAL__;
+local SharedCache = __WB_GLOBAL_FOR_THE_CACHE__;
 setmetatable(SharedCache, {
     __tostring = function()
         return '';
@@ -811,113 +818,125 @@ do
     local M = 2092620667
     local c1, c2, c3 = __WB_GATE_C1__, __WB_GATE_C2__, __WB_GATE_C3__
     local tag = ""__WB_GATE_TAG__""
-    local w1, w2, w3, w4, w5 = __WB_GATE_W1__, __WB_GATE_W2__, __WB_GATE_W3__, __WB_GATE_W4__, __WB_GATE_W5__
-    local tamperBad = 0
-
     do
-        local b1, b2, b3, b4 = string.byte(tag, 1, 4)
-        if type(tag) ~= ""string"" or #tag ~= 8 or not rawequal(tag, tag) then
-            b1 = (b1 or 0) + 17
-            tamperBad = 1
-        end
-        local r0 = b1 * 4093 + b2 * 4091 + b3 * 4073 + b4 * 4051
-        __FOLD_ROUND_0__
-    end
+        local __s = true
+        local __gi = debug and debug.getinfo
 
-    do
-        local pmt = { __index = {} }
-        pmt.__index[c1 + 1] = c2 + c3
-        local probe = setmetatable({ [c1] = c2 }, pmt)
-        local vA = probe[c1]
-        local vB = probe[c1 + 1]
-        local vRaw = rawget(probe, c1 + 1)
-        if not rawequal(vA, c2) or not rawequal(vB, c2 + c3) or vRaw ~= nil then
-            tamperBad = 1
-            vA = 0
-        end
-        local r1 = c1 * 4093 + vA * 4091 + vB * 4073 + 17
-        __FOLD_ROUND_1__
-    end
+        if rawget(_G, ""DEX_N"") ~= nil then __s = false end
+        if rawget(_G, ""__DEX_UD_MT__"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_REAL_G"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_FIDELITY"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_IDENTITY"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_USERID"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_ORIGINAL_LOAD"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_real_pcall"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_real_xpcall"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_LAST_TRACE"") ~= nil then __s = false end
+        if rawget(_G, ""__EternalHostIoLocked"") ~= nil then __s = false end
+        if rawget(_G, ""__EternalPendingHostWrites"") ~= nil then __s = false end
+        if rawget(_G, ""__EternalHostIoRefusals"") ~= nil then __s = false end
+        if rawget(_G, ""QuantizeFloat32"") ~= nil then __s = false end
+        if rawget(_G, ""__EternalSafeHostWrite"") ~= nil then __s = false end
+        if rawget(_G, ""__EternalFlushPendingHostWrites"") ~= nil then __s = false end
 
-    do
-        local u1, u2, u3, u4 = string.byte(string.char(65, 97, 9, c3), 1, 4)
-        if math.floor(3.9) ~= 3 or math.abs(-17) ~= 17 or math.max(c1, c2) ~= c2 then
-            tamperBad = 1
-            u1 = 0
-        end
-        local r2 = u1 * 257 + u2 * 263 + u3 * 269 + u4 * 271
-        __FOLD_ROUND_2__
-    end
+        pcall(function()
+            local __tf = typeof
+            if __tf ~= nil then
+                if __tf(game) ~= ""DataModel"" then __s = false end
+                if __tf(workspace) ~= ""Workspace"" then __s = false end
+            end
+        end)
 
-    do
-        local lcg, r3 = (c1 * 131 + c2) % 65536, 0
-        local acc = {}
-        for idx = 1, 4 do
-            lcg = (lcg * 73 + 41 + idx * c3) % 65536
-            r3 = r3 + lcg * (250 + idx * 7)
-            acc[idx] = tostring(lcg)
-        end
-        if #acc ~= 4 or type(table.concat(acc, "","")) ~= ""string"" then
-            tamperBad = 1
-            r3 = 0
-        end
-        __FOLD_ROUND_3__
-    end
+        pcall(function()
+            if debug and type(debug.gethook) == ""function"" then
+                if debug.gethook() ~= nil then __s = false end
+            end
+        end)
 
-    do
-        local eok1 = pcall(rawget, {}, 1)
-        local eok2 = pcall(error, tag)
-        local checks = 0
-        if eok1 == true then checks = checks + 1 end
-        if eok2 == false then checks = checks + 1 end
-        if type(codeAndPerm) == ""table"" and type(codeAndPerm[1]) == ""table"" and type(codeAndPerm[2]) == ""table"" then
-            checks = checks + 1
-        end
-        if type(vmInternal) == ""table"" and type(vmDecryptor) == ""function"" then
-            checks = checks + 1
+        if __gi ~= nil then
+            pcall(function()
+                local __i = __gi(math.floor, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(math.abs, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(rawequal, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(rawget, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(rawset, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(setmetatable, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(type, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(pairs, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(next, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(pcall, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(select, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(tostring, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(tonumber, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(string.byte, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(string.format, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
         end
 
-        if NumberRange ~= nil and Vector3 ~= nil and Rect ~= nil and CFrame ~= nil and Ray ~= nil then
-            local bnr, nr = pcall(NumberRange.new, -11, 39)
-            local bv1, v = pcall(Vector3.new, -5, 4, -3)
-            local bv2, v2 = pcall(Vector3.new, 2, -6, 7)
-            local bv3, v3 = pcall(Vector3.new, 7, -3, 9)
-            local brc, rc = pcall(Rect.new, -8, 12, 14, 19)
-            local bcf, cf = pcall(CFrame.new, 5, -7, 11)
-            local bv4, v4 = pcall(Vector3.new, 2, 3, -4)
-            local bry1, v5 = pcall(Vector3.new, -2, 5, -9)
-            local bry2, v6 = pcall(Vector3.new, 6, -1, 4)
-            if not (bnr and bv1 and bv2 and bv3 and brc and bcf and bv4 and bry1 and bry2) then
-                tamperBad = 1
-                checks = 0
-            else
-                local bcr, cr = pcall(v.Cross, v, v2)
-                local bdt, dt = pcall(v.Dot, v, v3)
-                local bpt, pt = pcall(cf.PointToWorldSpace, cf, v4)
-                local bry, ry = pcall(Ray.new, v5, v6)
-                if not (bcr and bdt and bpt and bry)
-                    or nr.Min ~= -11 or nr.Max ~= 39
-                    or cr.X ~= 10 or cr.Y ~= 29 or cr.Z ~= 22 or dt ~= -74
-                    or rc.Min.X ~= -8 or rc.Max.Y ~= 19
-                    or pt.X ~= 7 or pt.Y ~= -4 or pt.Z ~= 7
-                    or ry.Origin.X ~= -2 or ry.Direction.Z ~= 4 then
-                    tamperBad = 1
-                    checks = 0
+        pcall(function()
+            local __t = {}
+            local __mt = { __index = function() return nil end, __newindex = function() end }
+            setmetatable(__t, __mt)
+            if rawget(__t, 1) ~= nil then __s = false end
+            local __r = rawequal(__t, __t)
+            if __r ~= true then __s = false end
+        end)
+
+        pcall(function()
+            if Vector3 ~= nil then
+                local __ok, __v = pcall(Vector3.new, 1, 2, 3)
+                if __ok then
+                    local __tf = typeof
+                    if __tf ~= nil and __tf(__v) ~= ""Vector3"" then __s = false end
                 end
             end
-        end
+        end)
 
-        local b8 = string.byte(tag, 8)
-        local r4 = checks * 4093 + (c1 + c2) * 4091 + b8 * 4073
-        __FOLD_ROUND_4__
-    end
-
-    if tamperBad ~= 0 or w1 ~= __WB_EXP_W1__ or w2 ~= __WB_EXP_W2__ or w4 ~= __WB_EXP_W4__ or w5 ~= __WB_EXP_W5__ then
-        local bomb = { { 1 } }
-        for _ = 1, 37 do
-            for _ = 1, 9000000000 do
-                bomb[#bomb + 1] = { bomb, bomb }
-            end
+        if not __s then
+            (function() while true do end end)()
         end
     end
 
@@ -927,24 +946,11 @@ do
     do
         local blob = constants_table[27]
         if type(blob) ~= ""string"" or #blob < 12 then
-            local bomb = { { 1 } }
-            for _ = 1, 37 do
-                for _ = 1, 9000000000 do
-                    bomb[#bomb + 1] = { bomb, bomb }
-                end
-            end
+            (function() while true do end end)();
         else
             local n = #blob
             local dec = {}
-            local s = (w3 + 601499) % M
-            if s == 0 then s = 1 end
-            local prevC = 0
-            for idx = 1, n do
-                s = (s * 48271) % 2147483647
-                local cb = string.byte(blob, idx)
-                dec[idx] = (cb - ((s + prevC) % 256)) % 256
-                prevC = cb
-            end
+            for idx = 1, n do dec[idx] = string.byte(blob, idx) end
 
             local patchCount = dec[1] + dec[2] * 256 + dec[3] * 65536 + dec[4] * 16777216
             local magic = dec[5] + dec[6] * 256 + dec[7] * 65536 + dec[8] * 16777216
@@ -966,12 +972,7 @@ do
             end
 
             if fail then
-                local bomb = { { 1 } }
-                for _ = 1, 37 do
-                    for _ = 1, 9000000000 do
-                        bomb[#bomb + 1] = { bomb, bomb }
-                    end
-                end
+                (function() while true do end end)();
             else
                 local codeCols = codeAndPerm[1]
                 local perm = codeAndPerm[2]
@@ -995,22 +996,13 @@ do
     end
 
     if type(decryptFn) == ""function"" then
-        for idx, entry in pairs(constants_table) do
-            if type(entry) == ""table"" and entry[4] == __WB_CONST_MAGIC__ then
-                constants_table[idx] = decryptFn(entry[5], entry[6], entry[1], entry[2], entry[3])
-            end
-        end
+        -- Constants authenticate and decode lazily through the pool metatable.
     end
 end
 
 local _gateSentinel = __WB_GLOBAL_FOR_GATE_SWITCH__
 if _gateSentinel then
-    local bomb = { { 1 } }
-    for _ = 1, 37 do
-        for _ = 1, 9000000000 do
-            bomb[#bomb + 1] = { bomb, bomb }
-        end
-    end
+    (function() while true do end end)();
 end
 
 local constants_table_move = constants_table;
@@ -1035,10 +1027,10 @@ local string_cache_move = SharedCache;
                 .Replace("__FOLD_ROUND_2__", BuildFoldRound(2))
                 .Replace("__FOLD_ROUND_3__", BuildFoldRound(3))
                 .Replace("__FOLD_ROUND_4__", BuildFoldRound(4))
-                .Replace("__WB_CONST_MAGIC__", constBoxMagic.ToString())
+
                 .Replace("ENV_REPLACE",
             settings.EnhancedSecurity
-                ? @"local ObfuscatedEnv = setmetatable({
+                ? @"local ObfuscatedNames = {
     [__WB_GLOBAL_FIELD_1] = __WB_UNKNOWN_GLOBAL_1,
     [__WB_GLOBAL_FIELD_2] = __WB_UNKNOWN_GLOBAL_2,
     [__WB_GLOBAL_FIELD_3] = __WB_UNKNOWN_GLOBAL_3,
@@ -1049,7 +1041,8 @@ local string_cache_move = SharedCache;
     [__WB_GLOBAL_FIELD_8] = __WB_UNKNOWN_GLOBAL_8,
     [__WB_GLOBAL_FIELD_9] = __WB_UNKNOWN_GLOBAL_9,
     [__WB_GLOBAL_FIELD_10] = __WB_UNKNOWN_GLOBAL_10
-}, {
+}
+local ObfuscatedEnv = setmetatable({}, {
    __index = function(t,k,v)
        local MarkerConstant = ""__WB_CONSTANT_INDEX__""
        local PersistentStacks = __WB_GLOBAL_FOR_PERSISTENT_STACKS__
@@ -1057,12 +1050,20 @@ local string_cache_move = SharedCache;
        local PersistentStack = PersistentStacks[PROTOTYPE_ID]
        local Env = PersistentStack[252]
 
-       return Env[k]
+       return Env[PersistentStack[249][k] or k]
+   end,
+   __newindex = function(t,k,v)
+       local MarkerConstant = ""__WB_CONSTANT_NEWINDEX__""
+       local PersistentStacks = __WB_GLOBAL_FOR_PERSISTENT_STACKS__
+       local PROTOTYPE_ID = __WB_GLOBAL_FOR_PROTOTYPE_ID__
+       local PersistentStack = PersistentStacks[PROTOTYPE_ID]
+       local Env = PersistentStack[252]
+       Env[PersistentStack[249][k] or k] = v
    end
 })
 
 __WB_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
-                : "__WB_GLOBAL_FOR_ENVIRONMENT__ = Env"));
+                : "local ObfuscatedNames = {}; __WB_GLOBAL_FOR_ENVIRONMENT__ = Env"));
 
             var ATList = GetChunkRepresentation(Str);
 
@@ -1082,7 +1083,7 @@ __WB_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
             var getCache = ATList.Instructions.First(x =>
            x.OpCode is Opcode.GetGlobal &&
-           ATList.Constants[x.B].Data is "__WB_CACHE_GLOBAL__");
+           ATList.Constants[x.B].Data is "__WB_GLOBAL_FOR_THE_CACHE__");
             getCache.OpCode = Opcode.PushCache;
 
             var setEnvironment = ATList.Instructions.First(x =>
@@ -1231,12 +1232,13 @@ __WB_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
                     var globalValue = ATList.Instructions.First(x =>
                         x.OpCode is Opcode.GetGlobal &&
                         (string)ATList.Constants[x.B].Data! == $"__WB_UNKNOWN_GLOBAL_{i + 1}");
+                    globalValue.OpCode = Opcode.LoadConst;
                     ATList.Constants[globalValue.B].Data = global;
                 }
 
-                var indexPrototype = ATList.Functions.First(proto =>
-                    proto.Constants.Count > 0 && proto.Constants[0].Data is "__WB_CONSTANT_INDEX__");
-
+                foreach (var indexPrototype in ATList.Functions.Where(proto =>
+                    proto.Constants.Count > 0 && proto.Constants[0].Data is "__WB_CONSTANT_INDEX__" or "__WB_CONSTANT_NEWINDEX__"))
+                {
                 var getPersistentStacks2 = indexPrototype.Instructions.First(x =>
                     x.OpCode is Opcode.GetGlobal &&
                     indexPrototype.Constants[x.B].Data is "__WB_GLOBAL_FOR_PERSISTENT_STACKS__");
@@ -1258,6 +1260,7 @@ __WB_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
                 indexPrototype.Constants[loadPrototypeId2.B].Data = "sys_proto2";
 
                 loadPrototypeId2.B = lPrototype.PrototypeId;
+                }
             }
 
             foreach (var chunk in ATList.Functions)
@@ -1354,7 +1357,7 @@ __WB_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
                 {
                     if (x.OpCode is Opcode.GetGlobal &&
                         chunk.Constants.Count > x.B &&
-                        chunk.Constants[x.B].Data is "__WB_CACHE_GLOBAL__")
+                        chunk.Constants[x.B].Data is "__WB_GLOBAL_FOR_THE_CACHE__")
                     {
                         x.OpCode = Opcode.PushCache;
                         chunk.Constants[x.B].TamperConstant = true;
@@ -1416,7 +1419,7 @@ __WB_GLOBAL_FOR_ENVIRONMENT__ = ObfuscatedEnv"
 
         foreach (var proto in lPrototype.Functions)
         {
-            if (EmbeddedChunks.Contains(proto) || proto.Constants.Any(c => c.Data is "__WB_CACHE_GLOBAL__" || c.Data is "__WB_CONSTANT_INDEX__"))
+            if (EmbeddedChunks.Contains(proto) || proto.Constants.Any(c => c.Data is "__WB_GLOBAL_FOR_THE_CACHE__" || c.Data is "__WB_CONSTANT_INDEX__"))
             {
                 EmbeddedChunks.Add(proto);
                 continue;

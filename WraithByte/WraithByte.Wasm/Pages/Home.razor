@@ -1,0 +1,112 @@
+@page "/"
+@inject IJSRuntime JS
+
+<div class="wrap">
+
+    <header>
+        <span class="logo">💀 WraithByte</span>
+        <span class="tagline">Lua Obfuscator</span>
+    </header>
+
+    <div class="card">
+        <label class="lbl">Lua Code</label>
+        <textarea class="editor"
+                  @bind="inputCode"
+                  @bind:event="oninput"
+                  placeholder="-- Lua kodunu buraya yapıştır..."
+                  spellcheck="false" />
+    </div>
+
+    <button class="btn-obf" @onclick="RunObfuscate" disabled="@isLoading">
+        @if (isLoading) { <span>⟳ Obfuscate ediliyor...</span> }
+        else            { <span>🔒 Obfuscate Et</span> }
+    </button>
+
+    @if (!string.IsNullOrEmpty(errorMsg))
+    {
+        <div class="error">@errorMsg</div>
+    }
+
+    @if (!string.IsNullOrEmpty(outputCode))
+    {
+        <div class="card">
+            <div class="out-hdr">
+                <label class="lbl">Çıktı</label>
+                <div class="acts">
+                    <button class="act" @onclick="CopyOutput">@(copied ? "✓ Kopyalandı" : "Kopyala")</button>
+                    <button class="act primary" @onclick="DownloadOutput">⬇ .txt İndir</button>
+                </div>
+            </div>
+            <textarea class="editor out" value="@outputCode" readonly spellcheck="false" />
+            <p class="meta">@outputCode.Length.ToString("N0") karakter · @(outputCode.Split('\n').Length.ToString("N0")) satır</p>
+        </div>
+    }
+
+</div>
+
+@code {
+    string inputCode = "";
+    string outputCode = "";
+    string errorMsg   = "";
+    bool   isLoading  = false;
+    bool   copied     = false;
+
+    async Task RunObfuscate()
+    {
+        if (string.IsNullOrWhiteSpace(inputCode)) return;
+
+        isLoading  = true;
+        errorMsg   = "";
+        outputCode = "";
+        StateHasChanged();
+        await Task.Yield();
+
+        try
+        {
+            var tmpDir = Path.Combine(Path.GetTempPath(), $"wb_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                var inputFile = Path.Combine(tmpDir, "input.lua");
+                File.WriteAllText(inputFile, inputCode);
+
+                var settings = new ObfuscationSettings
+                {
+                    EncryptStrings         = true,
+                    EnhancedSecurity       = false,
+                    ExtraCompression       = false,
+                    DynamicOpcodeStructure = true,
+                    TargetPlatform         = "Luau",
+                };
+
+                bool ok = global::WraithByte.WraithByte.Obfuscate(
+                    tmpDir, inputFile, settings, out string err, skipDarklua: true);
+
+                outputCode = ok
+                    ? File.ReadAllText(Path.Combine(tmpDir, "out.lua"))
+                    : (errorMsg = err, "").Item2;
+            }
+            finally { try { Directory.Delete(tmpDir, true); } catch { } }
+        }
+        catch (Exception ex)
+        {
+            errorMsg = ex.Message;
+        }
+        finally { isLoading = false; }
+    }
+
+    async Task CopyOutput()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("copyToClipboard", outputCode);
+            copied = true; StateHasChanged();
+            await Task.Delay(2000);
+            copied = false;
+        }
+        catch { }
+    }
+
+    Task DownloadOutput() =>
+        JS.InvokeVoidAsync("downloadFile", "obfuscated.txt", outputCode).AsTask();
+}

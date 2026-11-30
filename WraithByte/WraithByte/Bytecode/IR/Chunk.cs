@@ -37,19 +37,19 @@ namespace WraithByte.Bytecode.IR
             return new string(Enumerable.Repeat(chars, length).Select(s => s[RandomNumberGenerator.GetInt32(s.Length)]).ToArray());
         }
 
-        public Dictionary<string, string> ObfuscatedEnvironmentNames = new()
+        public Dictionary<string, string> ObfuscatedEnvironmentNames = CreateAliases();
+        private static Dictionary<string, string> CreateAliases()
         {
-            {"math", String(RandomNumberGenerator.GetInt32(2, 12))},
-            {"string", String(RandomNumberGenerator.GetInt32(2, 12))},
-            {"table", String(RandomNumberGenerator.GetInt32(2, 12))},
-            {"coroutine", String(RandomNumberGenerator.GetInt32(2, 12))},
-            {"debug", String(RandomNumberGenerator.GetInt32(2, 12))},
-            {"os", String(RandomNumberGenerator.GetInt32(2, 12))},
-            {"task", String(RandomNumberGenerator.GetInt32(2, 12))},
-            {"buffer", String(RandomNumberGenerator.GetInt32(2, 12))},
-            {"bit", String(RandomNumberGenerator.GetInt32(2, 12))},
-            {"bit32", String(RandomNumberGenerator.GetInt32(2, 12))},
-    };
+            var result = new Dictionary<string, string>();
+            var used = new HashSet<string>();
+            foreach (string name in new[] { "math", "string", "table", "coroutine", "debug", "os", "task", "buffer", "bit", "bit32" })
+            {
+                string alias;
+                do { alias = "_wb_" + String(16); } while (!used.Add(alias));
+                result.Add(name, alias);
+            }
+            return result;
+        }
 
         public void UpdateMappings()
         {

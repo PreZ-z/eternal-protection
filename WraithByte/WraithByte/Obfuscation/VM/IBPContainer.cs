@@ -316,13 +316,13 @@ namespace WraithByte.Obfuscation.VM
             return x ^ (x >> (int)(shift & 31));
         }
 
-        public static uint Xorshift32(uint x)
+        // LRL-form XorShift32: x ^= x<<a; x ^= x>>b; x ^= x<<c
+        public static uint Xorshift32(uint x, int a, int b, int c)
         {
-            if (x == 0)
-                x = 1;
-            x ^= x << 5;
-            x ^= x << 13;
-            x ^= x >> 17;
+            if (x == 0) x = 1;
+            x ^= x << a;
+            x ^= x >> b;
+            x ^= x << c;
             return x;
         }
 
@@ -333,9 +333,12 @@ namespace WraithByte.Obfuscation.VM
             uint buildSeed,
             ObfuscationContext ctx)
         {
-            uint modeBits = (uint)RandomNumberGenerator.GetInt32(0, 4);
+            int sh1 = ctx.XsShifts[0], sh2 = ctx.XsShifts[1], sh3 = ctx.XsShifts[2];
+
+            // 8 modes (3 bits); useSaltFlag at bit 11; 5-bit noise at bits 0-4
+            uint modeBits = (uint)RandomNumberGenerator.GetInt32(0, 8);
             uint useSaltFlag = 1u;
-            uint flags = (modeBits << 5) | (useSaltFlag << 10) | ((uint)RandomNumberGenerator.GetInt32(1, 32));
+            uint flags = (modeBits << 5) | (useSaltFlag << 11) | ((uint)RandomNumberGenerator.GetInt32(1, 32));
             uint extraSalt = (uint)RandomNumberGenerator.GetInt32(100, 65000);
 
             uint fnv = ctx.FnvOffset;
@@ -345,36 +348,33 @@ namespace WraithByte.Obfuscation.VM
             fnv = Mul32(fnv ^ extraSalt, ctx.FnvPrime);
             fnv = Mul32(fnv ^ flags, ctx.FnvPrime);
 
-            uint state = (uint)(chunkId * 1103515245L + constIdx * 12345L + buildSeed + extraSalt) ^ fnv;
-            if (state == 0)
-                state = 1;
+            // State init uses per-build multipliers — no hardcoded glibc constants
+            uint state = (Mul32((uint)chunkId, ctx.StateInitA)
+                        + Mul32((uint)constIdx, ctx.StateInitB)
+                        + Mul32(buildSeed, ctx.StateInitC)
+                        + extraSalt) ^ fnv;
+            if (state == 0) state = 1;
+
+            uint kDiv = ctx.KeyByteDivs[modeBits];
 
             byte[] cipher = new byte[plainBytes.Length];
             for (int i = 0; i < plainBytes.Length; i++)
             {
                 state ^= fnv;
-                uint keyByte;
                 switch (modeBits)
                 {
-                    case 0:
-                        state = Xorshift32(state);
-                        keyByte = (state >> 24) & 0xFF;
-                        break;
-                    case 1:
-                        state = Lcg(state, 1664525u, 1013904223u);
-                        keyByte = (state >> 16) & 0xFF;
-                        break;
-                    case 2:
-                        state = Lcg(state, 22695477u, 1u);
-                        state = Xorshift32(state);
-                        keyByte = (state >> 4) & 0xFF;
-                        break;
-                    default:
-                        state = Xorshift32(Xorshift32(state));
-                        keyByte = (state >> 8) & 0xFF;
-                        break;
+                    case 0: state = Xorshift32(state, sh1, sh2, sh3); break;
+                    case 1: state = Lcg(state, ctx.LcgAMul, ctx.LcgAInc); break;
+                    case 2: state = Lcg(state, ctx.LcgBMul, ctx.LcgBInc); break;
+                    case 3: state = Xorshift32(Lcg(state, ctx.LcgAMul, ctx.LcgAInc), sh1, sh2, sh3); break;
+                    case 4: state = Xorshift32(Lcg(state, ctx.LcgBMul, ctx.LcgBInc), sh1, sh2, sh3); break;
+                    case 5: state = Xorshift32(Xorshift32(state, sh1, sh2, sh3), sh1, sh2, sh3); break;
+                    case 6: state = Lcg(Lcg(state, ctx.LcgAMul, ctx.LcgAInc), ctx.LcgBMul, ctx.LcgBInc); break;
+                    default: state = Xorshift32(Lcg(Xorshift32(state, sh1, sh2, sh3), ctx.LcgAMul, ctx.LcgAInc), sh1, sh2, sh3); break;
                 }
+                uint keyByte = (state / kDiv) & 0xFF;
                 fnv = Mul32(fnv ^ (keyByte + (uint)(i + 1)), ctx.FnvPrime);
+                fnv ^= ctx.FnvSecondary;
                 cipher[i] = (byte)(plainBytes[i] ^ keyByte);
             }
 

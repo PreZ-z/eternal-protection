@@ -4,6 +4,8 @@ namespace WraithByte.Obfuscation.VM
     {
         public static string HeaderTemplate = @"
 return (function(Floor, Abs, Sub, Byte, Char, Concat, Type_Fn, Select, Setmetatable, Rawget, Rawequal, Unpack, _rawPack, _rawGetfenv, bit32_lib, _next, _tostring, _tonumber, PCall_Fn, MOD32, HASH_MODULUS, ...)
+local assert, error, rawset, type, rawget, getmetatable, next = assert, error, rawset, Type_Fn, Rawget, getmetatable, _next;
+local Min, BitRotateRight = math.min, bit32_lib and bit32_lib.rrotate;
 local TablePack = _rawPack or function(...)
     return { ... };
 end;
@@ -11,71 +13,8 @@ local GetFEnv = _rawGetfenv or function()
     return _ENV;
 end;
 
-local BitXOR, BitBAND, BitBOR, BitNOT, BitLSHIFT, BitRSHIFT;
-if bit32_lib then
-    BitXOR = bit32_lib.bxor;
-    BitBAND = bit32_lib.band;
-    BitBOR = bit32_lib.bor;
-    BitNOT = bit32_lib.bnot;
-    BitLSHIFT = bit32_lib.lshift;
-    BitRSHIFT = bit32_lib.rshift;
-else
-    BitXOR = function(a, b)
-        a = a % MOD32; if a < 0 then a = a + MOD32; end;
-        b = b % MOD32; if b < 0 then b = b + MOD32; end;
-        local res, bitval = 0, 1;
-        while a > 0 or b > 0 do
-            local ra, rb = a % 2, b % 2;
-            if ra ~= rb then res = res + bitval; end;
-            a = (a - ra) / 2;
-            b = (b - rb) / 2;
-            bitval = bitval * 2;
-        end;
-        return res;
-    end;
-    BitBAND = function(a, b)
-        a = a % MOD32; if a < 0 then a = a + MOD32; end;
-        b = b % MOD32; if b < 0 then b = b + MOD32; end;
-        local res, bitval = 0, 1;
-        while a > 0 and b > 0 do
-            local ra, rb = a % 2, b % 2;
-            if ra == 1 and rb == 1 then res = res + bitval; end;
-            a = (a - ra) / 2;
-            b = (b - rb) / 2;
-            bitval = bitval * 2;
-        end;
-        return res;
-    end;
-    BitBOR = function(a, b)
-        a = a % MOD32; if a < 0 then a = a + MOD32; end;
-        b = b % MOD32; if b < 0 then b = b + MOD32; end;
-        local res, bitval = 0, 1;
-        while a > 0 or b > 0 do
-            local ra, rb = a % 2, b % 2;
-            if ra == 1 or rb == 1 then res = res + bitval; end;
-            a = (a - ra) / 2;
-            b = (b - rb) / 2;
-            bitval = bitval * 2;
-        end;
-        return res;
-    end;
-    BitNOT = function(a)
-        a = a % MOD32; if a < 0 then a = a + MOD32; end;
-        return (MOD32 - 1 - a) % MOD32;
-    end;
-    BitLSHIFT = function(a, b)
-        a = a % MOD32; if a < 0 then a = a + MOD32; end;
-        if b >= 32 or b <= -32 then return 0; end;
-        if b < 0 then return Floor(a / (2 ^ (-b))); end;
-        return (a * (2 ^ b)) % MOD32;
-    end;
-    BitRSHIFT = function(a, b)
-        a = a % MOD32; if a < 0 then a = a + MOD32; end;
-        if b >= 32 or b <= -32 then return 0; end;
-        if b < 0 then return (a * (2 ^ (-b))) % MOD32; end;
-        return Floor(a / (2 ^ b));
-    end;
-end;
+if not bit32_lib or not bit32_lib.lrotate then (function() while true do end end)();end;
+local BitXOR, BitBAND, BitBOR, BitNOT, BitLSHIFT, BitRSHIFT = bit32_lib.bxor, bit32_lib.band, bit32_lib.bor, bit32_lib.bnot, bit32_lib.lshift, bit32_lib.rshift;
 
 local function u32(x)
     x = x % MOD32;
@@ -127,7 +66,7 @@ local function readByte(reader)
     local position = reader[2];
     if position > reader[3] then
         reader[4] = true;
-        return 0;
+        (function() while true do end end)();
     end;
     reader[2] = position + 1;
     return Byte(reader[1], position);
@@ -135,14 +74,14 @@ end;
 
 local function readVarint(reader)
     local value, scale = 0, 1;
-    while true do
+    for i = 1, 5 do
         local b = readByte(reader);
         value = value + (b % 128) * scale;
-        if b < 128 then
-            return value;
-        end;
+        if value >= MOD32 then (function() while true do end end)();end;
+        if b < 128 then return value;end;
         scale = scale * 128;
     end;
+    (function() while true do end end)();
 end;
 
 local function readUInt32(reader)
@@ -250,7 +189,7 @@ local function payloadHash(data)
     return hash;
 end;
 
-local function decodeIbpChunk(reader, method, transform, length)
+local function decodeWbpChunk(reader, method, transform, length)
     local out = {};
     if method == 0 then
         for i = 1, length do
@@ -320,11 +259,12 @@ end;
 
 local function verifyPayloadContainer(container, decodeChunk)
     local reader = newReader(container);
-    if readByte(reader) ~= 73 or readByte(reader) ~= 66 or readByte(reader) ~= 80 or readByte(reader) ~= 7 then
+    if readByte(reader) ~= 87 or readByte(reader) ~= 66 or readByte(reader) ~= 80 or readByte(reader) ~= 3 then
         return '';
     end;
     local totalLength = readVarint(reader);
     local chunkCount = readVarint(reader);
+    if totalLength > 67108864 or chunkCount > #container / 4 then (function() while true do end end)();end;
     local chunks = {};
     for _ = 1, chunkCount do
         local method = readByte(reader);
@@ -377,7 +317,7 @@ local function sealFields(options)
 
     local function unpackFields(caller, presentedToken)
         if caller == handle and unpacked then
-            return Unpack(cached, 1, 18);
+            return Unpack(cached, 1, 19);
         end;
         if caller ~= handle or presentedToken ~= token then
             return options[7]();
@@ -385,7 +325,7 @@ local function sealFields(options)
         cached = TablePack(options[8]());
         unpacked = true;
         setPath(handle, options[6], nil);
-        return Unpack(cached, 1, 18);
+        return Unpack(cached, 1, 19);
     end;
 
     setPath(handle, { 34, 122 }, salt);
@@ -412,16 +352,19 @@ local LCG_PARAMS = __WB_LCG_PARAMS__;
 local WIDE_KIND = __WB_WIDE_KIND__;
 local MAIN_SALT = __WB_MAIN_SALT__;
 local MAIN_BASE = __WB_MAIN_BASE__;
-local CONST_BOX_MAGIC = __WB_CONST_BOX_MAGIC__;
-local FNV_OFFSET = __WB_FNV_OFFSET__;
-local FNV_PRIME = __WB_FNV_PRIME__;
-local CX_MUL = __WB_CX_MUL__;
-local CX_ADD = __WB_CX_ADD__;
-local CX_RESET = __WB_CX_RESET__;
 local Perm = __WB_PERM_TABLE__;
 local Cache = {};
 local PersistentStacks = {};
 local VMInternal = {};
+if not bit32_lib or not bit32_lib.lrotate then (function() while true do end end)(); end;
+local Aead = __WB_AEAD_RUNTIME__;
+local function JoinKey(first, second)
+    local bytes = {};
+    for i = 1, 32 do bytes[i] = Char(BitXOR(Byte(first, i), Byte(second, i))); end;
+    return Concat(bytes);
+end;
+__WB_AEAD_KEYS__
+
 
 local function packReturns(...)
     return { ... }, Select('#', ...);
@@ -461,72 +404,19 @@ local function resolveCell(cell)
     return cell;
 end;
 
-local function VMDecryptor(b32, ip, ma, rg, sm, st, tb, ty)
-    local bxorFn = BitXOR;
-    local byteFn = st.byte;
-    local charFn = st.char;
-    local concatFn = tb.concat;
-    local floorFn = ma.floor;
-
-    local function xs32(x)
-        if x == 0 then x = 1; end;
-        x = bxorFn(x, BitLSHIFT(x, 5));
-        x = bxorFn(x, BitLSHIFT(x, 13));
-        x = bxorFn(x, BitRSHIFT(x, 17));
-        return u32(x);
-    end;
-
-    return function(chunkId, constIdx, cipher, flags, extraSalt)
-        local n = #cipher;
-        if n == 0 then
-            return '';
-        end;
-        local modeBits = floorFn(flags / 32) % 4;
-        local fnv = FNV_OFFSET;
-        fnv = mul32(bxorFn(fnv, u32(chunkId)), FNV_PRIME);
-        fnv = mul32(bxorFn(fnv, u32(constIdx)), FNV_PRIME);
-        fnv = mul32(bxorFn(fnv, u32(BUILD_SEED + 1)), FNV_PRIME);
-        fnv = mul32(bxorFn(fnv, u32(extraSalt)), FNV_PRIME);
-        fnv = mul32(bxorFn(fnv, u32(flags)), FNV_PRIME);
-
-        local baseState = u32(mul32(u32(chunkId), 1103515245) + mul32(u32(constIdx), 12345) + u32(BUILD_SEED) + u32(extraSalt));
-        local state = bxorFn(baseState, fnv);
-        if state == 0 then
-            state = 1;
-        end;
-
-        local out = {};
-        for i = 1, n do
-            state = bxorFn(state, fnv);
-            local keyByte;
-            if modeBits == 0 then
-                state = xs32(state);
-                keyByte = floorFn(state / 16777216) % 256;
-            elseif modeBits == 1 then
-                state = lcg(state, 1664525, 1013904223);
-                keyByte = floorFn(state / 65536) % 256;
-            elseif modeBits == 2 then
-                state = lcg(state, 22695477, 1);
-                state = xs32(state);
-                keyByte = floorFn(state / 16) % 256;
-            else
-                state = xs32(xs32(state));
-                keyByte = floorFn(state / 256) % 256;
-            end;
-            fnv = mul32(bxorFn(fnv, u32(keyByte + i)), FNV_PRIME);
-            out[i] = bxorFn(byteFn(cipher, i), keyByte);
-        end;
-
-        local parts = {};
-        local pos = 1;
-        while pos <= n do
-            local j = pos + 4095;
-            if j > n then j = n; end;
-            parts[#parts + 1] = charFn(Unpack(out, pos, j));
-            pos = j + 1;
-        end;
-        return concatFn(parts);
-    end;
+local function DecodeConstant(chunkId, constIdx, sealed)
+    local nonce = 'WBC3' .. Aead.le32(chunkId) .. Aead.le32(constIdx);
+    local aad = 'WBK3' .. Aead.le32(BUILD_SEED) .. Aead.le32(chunkId) .. Aead.le32(constIdx);
+    local plain = Aead.open(ConstKey, nonce, sealed, aad);
+    local kind = Byte(plain, 1);
+    if kind == 0 and #plain == 1 then return nil; end;
+    if kind == 1 and #plain == 2 and Byte(plain, 2) < 2 then return Byte(plain, 2) ~= 0; end;
+    if kind == 2 and #plain == 9 then return readDouble(newReader(Sub(plain, 2))); end;
+    if kind == 3 then return Sub(plain, 2); end;
+    (function() while true do end end)();
+end;
+local function VMDecryptor(...)
+    return DecodeConstant;
 end;
 
 local function decodeAscii85Noise(str)
@@ -571,33 +461,14 @@ local function decodeAscii85Noise(str)
     return out;
 end;
 
-local function decryptRollingCx(raw)
-    if #raw < 2 then
-        return '';
-    end;
-    local st = raw[1];
-    if st == 0 then
-        st = CX_RESET;
-    end;
-    local out = {};
-    local n = #raw - 1;
-    for i = 1, n do
-        if st == 0 then
-            st = CX_RESET;
-        end;
-        local cb = raw[i + 1];
-        out[i] = (cb - st) % 256;
-        st = (st * CX_MUL + CX_ADD + cb) % 256;
-    end;
+local function decodePayload(raw)
+    if #raw > 67108864 then (function() while true do end end)(); end;
     local parts = {};
-    local pos = 1;
-    while pos <= n do
-        local j = pos + 4095;
-        if j > n then j = n; end;
-        parts[#parts + 1] = Char(Unpack(out, pos, j));
-        pos = j + 1;
+    for i = 1, #raw, 4096 do
+        parts[#parts + 1] = Char(Unpack(raw, i, Min(i + 4095, #raw)));
     end;
-    return Concat(parts);
+    local nonce = 'WBP3' .. Aead.le32(BUILD_SEED) .. Aead.le32(0);
+    return Aead.open(PayloadKey, nonce, Concat(parts), 'WBE3' .. Aead.le32(BUILD_SEED));
 end;
 
 local function readColumn(r, count)
@@ -614,41 +485,40 @@ local function readColumn(r, count)
     return col;
 end;
 
-local function decodeChunkSealed(r, decryptFn, saltOffset)
+local function decodeChunkSealed(r, decryptFn, saltOffset, expectedId)
     local upvalsCount = readByte(r);
     local paramsCount = readByte(r);
     local varargFlag = readByte(r);
     local stackSize = readByte(r);
+    local opcodeKey, opcodeStep, opcodeMode = readUInt32(r), readUInt32(r), readByte(r);
+    if opcodeMode > 2 then (function() while true do end end)();end;
 
     local constCount = readUInt32(r);
-    local consts = {};
+    if constCount > r[3] / 29 then (function() while true do end end)(); end;
+    local encrypted = {};
     for i = 1, constCount do
         local tag = readByte(r);
-        if tag == 1 then
-            consts[i] = (readByte(r) ~= 0);
-        elseif tag == 2 then
-            consts[i] = readDouble(r);
-        elseif tag == 3 then
-            local slen = readUInt32(r);
-            consts[i] = readBytesStr(r, slen);
-        elseif tag == 5 then
-            local cid = readUInt32(r);
-            local cidx = readUInt32(r);
-            local flags = readUInt32(r);
-            local salt = readUInt32(r);
-            local clen = readUInt32(r);
-            local cipher = readBytesStr(r, clen);
-            if decryptFn ~= nil then
-                consts[i] = decryptFn(cid, cidx, cipher, flags, salt);
-            else
-                consts[i] = { cipher, flags, salt, CONST_BOX_MAGIC, cid, cidx };
-            end;
-        else
-            consts[i] = nil;
+        local cid, cidx = readUInt32(r), readUInt32(r);
+        local length = readUInt32(r);
+        if tag ~= 5 or cid ~= expectedId or cidx ~= i - 1 or length < 17 or length > r[3] - r[2] + 1 then
+            (function() while true do end end)();
         end;
+        encrypted[i] = readBytesStr(r, length);
     end;
+    local consts = Setmetatable({}, {
+        __index = function(cache, index)
+            local sealed = encrypted[index];
+            if sealed == nil then return nil; end;
+            local value = DecodeConstant(expectedId, index - 1, sealed);
+            encrypted[index] = nil;
+            rawset(cache, index, value);
+            return value;
+        end,
+        __metatable = false
+    });
 
     local instCount = readUInt32(r);
+    if instCount > (r[3] - r[2] + 1) / 8 then (function() while true do end end)();end;
     local colEnum = readColumn(r, instCount);
     local colA = readColumn(r, instCount);
     local colB = readColumn(r, instCount);
@@ -669,6 +539,14 @@ local function decodeChunkSealed(r, decryptFn, saltOffset)
         [Perm[8]] = colData,
     };
 
+    local function readOpcode(pc)
+        local encoded = colEnum[pc];
+        if encoded == nil then (function() while true do end end)();end;
+        local mask = (opcodeKey + pc * opcodeStep) % MOD32;
+        if opcodeMode == 0 then return BitXOR(encoded, mask);end;
+        if opcodeMode == 1 then return (encoded - mask) % MOD32;end;
+        return BitXOR(BitRotateRight(encoded, (opcodeKey % 31) + 1), mask);
+    end;
     return sealFields({
         LCG_PARAMS,
         BUILD_SEED,
@@ -681,7 +559,7 @@ local function decodeChunkSealed(r, decryptFn, saltOffset)
         end,
         function()
             return upvalsCount, paramsCount, varargFlag, stackSize, consts, instCount,
-                   colEnum, colA, colB, colC, colBx, colE, colF, colData, code, Perm, BUILD_SEED, saltOffset or 0;
+                   colEnum, colA, colB, colC, colBx, colE, colF, colData, code, Perm, BUILD_SEED, saltOffset or 0, readOpcode;
         end,
     });
 end;
@@ -809,7 +687,7 @@ local function newClosureFactory(vm)
                                 end;
                                 local cr = newReader(Concat(cparts));
                                 local decFn = VMInternal[28323167];
-                                local ch = decodeChunkSealed(cr, decFn, slot);
+                                local ch = decodeChunkSealed(cr, decFn, slot, childIndex);
                                 if not prototypeStreamAccepted(cr) then
                                     return nil;
                                 end;
@@ -871,33 +749,23 @@ local function newClosureFactory(vm)
     end;
 end;
 
-local rawDecoded = decodeAscii85Noise([=======[__WB_BYTECODE__]=======]);
-local verifiedContainer = decryptRollingCx(rawDecoded);
-local verifiedPayload = verifyPayloadContainer(verifiedContainer, decodeIbpChunk);
+local rawDecoded = decodeAscii85Noise(__WB_BYTECODE__);
+local verifiedContainer = decodePayload(rawDecoded);
+local verifiedPayload = verifyPayloadContainer(verifiedContainer, decodeWbpChunk);
 if verifiedPayload == nil or verifiedPayload == '' then
-    local bomb = { { 1 } };
-    for _ = 1, 37 do
-        for _ = 1, 9000000000 do
-            bomb[#bomb + 1] = { bomb, bomb };
-        end;
-    end;
+    (function() while true do end end)();
 end;
 
 local pReader = newReader(verifiedPayload);
 local payloadSeed = readUInt32(pReader);
 if payloadSeed ~= BUILD_SEED then
-    local bomb = { { 1 } };
-    for _ = 1, 37 do
-        for _ = 1, 9000000000 do
-            bomb[#bomb + 1] = { bomb, bomb };
-        end;
-    end;
+    (function() while true do end end)();
 end;
 local childCount = readUInt32(pReader);
 local mainLen = readUInt32(pReader);
 local mainBytes = readBytesStr(pReader, mainLen);
 local mainReader = newReader(mainBytes);
-local MainHandle = decodeChunkSealed(mainReader, nil, 0);
+local MainHandle = decodeChunkSealed(mainReader, DecodeConstant, 0, 0);
 if not prototypeStreamAccepted(mainReader) then
     return nil;
 end;
@@ -955,11 +823,11 @@ end;
 local function InstantiateChunk(SealedHandle, Upvalues, UvBase, Env)
     Upvalues = Upvalues or {};
     local Proto = {};
-    local UpvalsCount, Params, VarargFlag, StackSize, __V_CONST__, InstCount,
-          __V_CENUM__, __V_CA__, __V_CB__, __V_CC__, __V_CBX__, __V_CE__, __V_CF__, __V_CDATA__, Code =
+    local UpvalsCount, Params, VarargFlag, StackSize, Const, InstCount,
+          Col_Enum, Col_A, Col_B, Col_C, Col_Bx, Col_E, Col_F, Col_Data, Code, PermMap, SealA, SealB, ReadOpcode =
         openSealedFields(SealedHandle, DEFAULT_UNPACK_PATH, DEFAULT_TOKEN_PATH);
-    if __V_CONST__ == nil or not (UpvalsCount and Params and VarargFlag and StackSize and InstCount and __V_CENUM__ and __V_CA__ and __V_CB__ and __V_CC__ and __V_CBX__ and __V_CE__ and __V_CF__ and __V_CDATA__ and Code) then
-        return function() end;
+    if Const == nil or not (UpvalsCount and Params and VarargFlag and StackSize and InstCount and Col_Enum and Col_A and Col_B and Col_C and Col_Bx and Col_E and Col_F and Col_Data and Code and ReadOpcode) then
+        (function() while true do end end)();
     end;
 
     local function _getInstr(pc)
@@ -986,10 +854,10 @@ local function InstantiateChunk(SealedHandle, Upvalues, UvBase, Env)
     end;
 
     return function(...)
-        local __V_LUVS__ = {};
-        local __V_STK__ = {};
-        local __V_IP__ = 1;
-        local __V_TOP__ = -1;
+        local Lupvals = {};
+        local Stk = {};
+        local InstrPoint = 1;
+        local Top = -1;
         local Vararg = {};
         local Args = { ... };
         local PCount = Select('#', ...) - 1;
@@ -1001,17 +869,17 @@ local function InstantiateChunk(SealedHandle, Upvalues, UvBase, Env)
             if Idx >= Params then
                 Vararg[Idx - Params] = Args[Idx + 1];
             else
-                __V_STK__[Idx] = Args[Idx + 1];
+                Stk[Idx] = Args[Idx + 1];
             end;
         end;
 
-        local __V_PC__;
-        local __V_ENUM__;
+        local _pc;
+        local Enum;
         while true do
-            __V_PC__ = __V_IP__;
-            __V_ENUM__ = __V_CENUM__[__V_PC__];
+            _pc = InstrPoint;
+            Enum = ReadOpcode(_pc);
             __WB_DISPATCH_TREE__
-            __V_IP__ = __V_IP__ + 1;
+            InstrPoint = InstrPoint + 1;
         end;
     end;
 end;
