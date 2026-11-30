@@ -1,6 +1,9 @@
 using WraithByte.Bytecode.IR;
 using WraithByte.Obfuscation;
 using WraithByte.Obfuscation.VM;
+using WraithByte.Obfuscation.Dynamic;
+using System.Numerics;
+using System.Buffers.Binary;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -34,6 +37,10 @@ namespace WraithByte.Bytecode
             public int UserCodeStartPc1Based;
             public int GateSwitchPc1Based = -1;
             public int GateSwitchTrueB;
+            public uint GateSwitchSlot = 3;
+            public uint OpcodeKey;
+            public uint OpcodeStep;
+            public byte OpcodeMode;
         }
 
         private sealed class SiteInfo
@@ -75,7 +82,7 @@ namespace WraithByte.Bytecode
             WriteUInt32(ms, _context.BuildSeed);
             WriteUInt32(ms, (uint)childList.Count);
 
-            byte[] mainBytes = EncodePreparedChunk(preparedMain, headChunk, rawGateConstants: GetGateConstants(headChunk, preparedMain));
+            byte[] mainBytes = EncodePreparedChunk(preparedMain, headChunk);
             WriteUInt32(ms, (uint)mainBytes.Length);
             ms.Write(mainBytes, 0, mainBytes.Length);
 
@@ -147,27 +154,6 @@ namespace WraithByte.Bytecode
                 inst.UpdateReferences();
         }
 
-        private static HashSet<Constant> GetGateConstants(Chunk headChunk, PreparedChunk prepared)
-        {
-            var set = new HashSet<Constant>();
-            int limit = Math.Max(0, prepared.UserCodeStartPc1Based - 1);
-            for (int i = 0; i < limit && i < headChunk.Instructions.Count; i++)
-            {
-                var inst = headChunk.Instructions[i];
-                if (inst.ConstantReference != null) set.Add(inst.ConstantReference);
-                if (inst.KBReference != null) set.Add(inst.KBReference);
-                if (inst.KCReference != null) set.Add(inst.KCReference);
-            }
-
-            foreach (var k in headChunk.Constants)
-            {
-                if (k.IsGateBlob || k.TamperConstant)
-                    set.Add(k);
-            }
-
-            return set;
-        }
-
         private PreparedChunk PrepareChunk(
             Chunk chunk,
             int chunkId,
@@ -201,6 +187,15 @@ namespace WraithByte.Bytecode
                 UserCodeStartPc1Based = userCodeStart
             };
 
+            var metadata = OperandVariantGenerator.Metadata(chunk);
+            if (_settings.DynamicOpcodeStructure)
+            {
+                prepared.OpcodeKey = BinaryPrimitives.ReadUInt32LittleEndian(RandomNumberGenerator.GetBytes(4));
+                prepared.OpcodeStep = (uint)RandomNumberGenerator.GetInt32(1, 65536);
+                prepared.OpcodeMode = (byte)RandomNumberGenerator.GetInt32(3);
+                _settings.Statistics.PrototypeOpcodeMaps++;
+            }
+            _context.LayoutDescriptions.Add($"prototype:{chunkId}:{prepared.OpcodeKey}:{prepared.OpcodeStep}:{prepared.OpcodeMode}");
             var closureTargets = new Dictionary<Instruction, Chunk>();
             for (int i = 0; i < n; i++)
             {
@@ -276,12 +271,36 @@ namespace WraithByte.Bytecode
                 prepared.ACol[i] = a;
                 prepared.BCol[i] = b;
                 prepared.CCol[i] = c;
-                prepared.BxCol[i] = b;
+                prepared.BxCol[i] = 0;
                 prepared.ECol[i] = e;
                 prepared.FCol[i] = f;
-                prepared.DataCol[i] = inst.Data;
+                prepared.DataCol[i] = 0;
+                _settings.Statistics.RawInstructionWordsDiscarded++;
             }
-
+            // Encode physical columns only now: IR references and captures stay logical.
+            for (int i = 0; i < n; i++)
+            {
+                var instruction = chunk.Instructions[i];
+                if (!metadata.Contains(instruction) && instruction.CustomData?.Opcode is OperandVariantOpcode variant)
+                {
+                    var row = variant.EncodeRow(new[] { prepared.ACol[i], prepared.BCol[i], prepared.CCol[i], prepared.ECol[i], prepared.FCol[i] }, i + 1);
+                    prepared.ACol[i] = row[0]; prepared.BCol[i] = row[1]; prepared.CCol[i] = row[2]; prepared.ECol[i] = row[3]; prepared.FCol[i] = row[4];
+                    if (instruction == chunk.GateSwitchInstruction)
+                    {
+                        prepared.GateSwitchSlot = (uint)variant.PhysicalColumn(1);
+                        prepared.GateSwitchTrueB = variant.Encode(1, prepared.GateSwitchTrueB, i + 1);
+                    }
+                }
+                uint mask = unchecked(prepared.OpcodeKey + (uint)(i + 1) * prepared.OpcodeStep);
+                uint opcode = (uint)prepared.EnumCol[i];
+                uint encoded = prepared.OpcodeMode switch
+                {
+                    0 => opcode ^ mask,
+                    1 => unchecked(opcode + mask),
+                    _ => BitOperations.RotateLeft(opcode ^ mask, (int)(prepared.OpcodeKey % 31) + 1)
+                };
+                prepared.EnumCol[i] = unchecked((int)encoded);
+            }
             return prepared;
         }
 
@@ -435,7 +454,7 @@ namespace WraithByte.Bytecode
 
             int needsFrame = targetChild.UpvalueCount > 0 ? 1 : 0;
             uint[] p = _context.LcgParams;
-            uint frameKey = needsFrame != 0 ? IBPContainer.Lcg((uint)childId, p[1], p[2]) : 0u;
+            uint frameKey = needsFrame != 0 ? WbpContainer.Lcg((uint)childId, p[1], p[2]) : 0u;
 
             int count = targetChild.UpvalueCount;
             uint[] encoded = new uint[count];
@@ -451,7 +470,7 @@ namespace WraithByte.Bytecode
                 }
 
                 uint plainDesc = ((uint)srcIdx << 2) | (fromFrame ? 1u : 0u);
-                uint frameDelta = needsFrame != 0 ? IBPContainer.Lcg((uint)u, p[8], frameKey) : 0u;
+                uint frameDelta = needsFrame != 0 ? WbpContainer.Lcg((uint)u, p[8], frameKey) : 0u;
                 encoded[u - 1] = unchecked(plainDesc + frameDelta);
             }
 
@@ -473,7 +492,7 @@ namespace WraithByte.Bytecode
 
             patches.Add((
                 (uint)preparedMain.GateSwitchPc1Based,
-                3u,
+                preparedMain.GateSwitchSlot,
                 preparedMain.GateSwitchTrueB < 0 ? 1u : 0u,
                 unchecked((uint)preparedMain.GateSwitchTrueB)
             ));
@@ -521,85 +540,51 @@ namespace WraithByte.Bytecode
             }
 
             byte[] body = plainMs.ToArray();
-            uint checksum = IBPContainer.PayloadHash(body, 0, body.Length);
+            uint checksum = WbpContainer.PayloadHash(body, 0, body.Length);
             WriteUInt32(plainMs, checksum);
             byte[] plainBytes = plainMs.ToArray();
 
-            long s = (_context.GateConfig.ExpectedW3 + 601499L) % ObfuscationContext.GateModulus;
-            if (s == 0) s = 1;
-            byte prevC = 0;
-            byte[] encrypted = new byte[plainBytes.Length];
-            for (int i = 0; i < plainBytes.Length; i++)
-            {
-                s = (s * 48271L) % 2147483647L;
-                byte cb = (byte)((plainBytes[i] + ((s + prevC) % 256)) & 0xFF);
-                encrypted[i] = cb;
-                prevC = cb;
-            }
-
             var gateConst = headChunk.Constants.First(c => c.IsGateBlob);
-            gateConst.Data = _luaEncoding.GetString(encrypted);
+            // The patch record is protected by the same AEAD constant envelope.
+            gateConst.Data = _luaEncoding.GetString(plainBytes);
         }
 
-        private byte[] EncodePreparedChunk(PreparedChunk prepared, Chunk chunk, HashSet<Constant>? rawGateConstants)
+        private byte[] EncodePreparedChunk(PreparedChunk prepared, Chunk chunk)
         {
             using var ms = new MemoryStream();
             ms.WriteByte(chunk.UpvalueCount);
             ms.WriteByte(chunk.ParameterCount);
             ms.WriteByte(chunk.VarargFlag);
             ms.WriteByte(chunk.StackSize);
+            WriteUInt32(ms, prepared.OpcodeKey);
+            WriteUInt32(ms, prepared.OpcodeStep);
+            ms.WriteByte(prepared.OpcodeMode);
 
             WriteUInt32(ms, (uint)chunk.Constants.Count);
             for (int i = 0; i < chunk.Constants.Count; i++)
             {
-                var c = chunk.Constants[i];
-                switch (c.Type)
+                var constant = chunk.Constants[i];
+                byte[] cipher = _context.Cipher.ProtectConstant(constant, prepared.ChunkId, i);
+                ms.WriteByte(5);
+                WriteUInt32(ms, (uint)prepared.ChunkId);
+                WriteUInt32(ms, (uint)i);
+                WriteUInt32(ms, (uint)cipher.Length);
+                ms.Write(cipher);
+                constant.IsEncrypted = true;
+                _settings.Statistics.EncryptedConstantCount++;
+                _settings.Statistics.ConstantCiphertextBytes += cipher.Length;
+                switch (constant.Type)
                 {
-                    case ConstantType.Boolean:
-                        ms.WriteByte(1);
-                        ms.WriteByte((bool)c.Data! ? (byte)1 : (byte)0);
-                        break;
-
-                    case ConstantType.Number:
-                        ms.WriteByte(2);
-                        byte[] dbl = BitConverter.GetBytes((double)c.Data!);
-                        ms.Write(dbl, 0, 8);
-                        break;
-
-                    case ConstantType.String:
-                    {
-                        string s = (string)c.Data!;
-                        byte[] raw = _luaEncoding.GetBytes(s);
-                        if ((rawGateConstants != null && rawGateConstants.Contains(c)) || c.TamperConstant || c.IsGateBlob)
-                        {
-                            ms.WriteByte(3);
-                            WriteUInt32(ms, (uint)raw.Length);
-                            ms.Write(raw, 0, raw.Length);
-                        }
-                        else
-                        {
-                            var (cipher, flags, extraSalt) = IBPContainer.EncryptConstantString(
-                                raw, prepared.ChunkId, i, _context.BuildSeed, _context);
-                            ms.WriteByte(5);
-                            WriteUInt32(ms, (uint)prepared.ChunkId);
-                            WriteUInt32(ms, (uint)i);
-                            WriteUInt32(ms, flags);
-                            WriteUInt32(ms, extraSalt);
-                            WriteUInt32(ms, (uint)cipher.Length);
-                            ms.Write(cipher, 0, cipher.Length);
-                        }
-                        break;
-                    }
-
-                    default:
-                        ms.WriteByte(0);
-                        break;
+                    case ConstantType.String: _settings.Statistics.EncryptedStringCount++; break;
+                    case ConstantType.Number: _settings.Statistics.EncryptedNumberCount++; break;
+                    case ConstantType.Boolean: _settings.Statistics.EncryptedBooleanCount++; break;
+                    case ConstantType.Nil: _settings.Statistics.EncryptedNilCount++; break;
                 }
             }
 
             int count = chunk.Instructions.Count;
             WriteUInt32(ms, (uint)count);
-            WriteColumn(ms, prepared.EnumCol);
+            WriteColumn(ms, prepared.EnumCol, allowNull: false);
             WriteColumn(ms, prepared.ACol);
             WriteColumn(ms, prepared.BCol);
             WriteColumn(ms, prepared.CCol);
@@ -662,19 +647,19 @@ namespace WraithByte.Bytecode
                     var childPrepared = preparedChildren[childId - 1];
                     var childChunk = childList[childId - 1];
 
-                    byte[] plainChild = EncodePreparedChunk(childPrepared, childChunk, rawGateConstants: null);
+                    byte[] plainChild = EncodePreparedChunk(childPrepared, childChunk);
 
                     uint offset1Based = (uint)(blobMs.Length + 1);
                     uint pb = (uint)RandomNumberGenerator.GetInt32(100, 9999);
                     uint pa = unchecked(offset1Based + pb * stride);
-                    uint checksum = IBPContainer.U32((long)offset1Based + pb + slot + segmentSalt);
+                    uint checksum = WbpContainer.U32((long)offset1Based + pb + slot + segmentSalt);
 
                     sites.TryGetValue(childId, out var site);
                     uint callPc = (uint)(site?.PrimaryPc1Based ?? 1);
                     uint callOp = (uint)(site?.PrimaryOpcode ?? 0);
 
-                    uint siteKey = IBPContainer.Lcg(unchecked(callPc + (uint)childId) ^ callOp, p[5], p[6]);
-                    uint protoKey = IBPContainer.XorThenLcg(_context.BuildSeed, unchecked(checksum + (uint)childId + siteKey), p[5], p[6]);
+                    uint siteKey = WbpContainer.Lcg(unchecked(callPc + (uint)childId) ^ callOp, p[5], p[6]);
+                    uint protoKey = WbpContainer.XorThenLcg(_context.BuildSeed, unchecked(checksum + (uint)childId + siteKey), p[5], p[6]);
 
                     byte[] framed = new byte[4 + plainChild.Length];
                     BitConverter.GetBytes(plainChild.Length).CopyTo(framed, 0);
@@ -683,7 +668,7 @@ namespace WraithByte.Bytecode
                     uint k = protoKey;
                     for (int bi = 0; bi < framed.Length; bi++)
                     {
-                        k = IBPContainer.Lcg(k, p[1], p[2]);
+                        k = WbpContainer.Lcg(k, p[1], p[2]);
                         byte kb = (byte)((k >> 16) & 0xFF);
                         blobMs.WriteByte((byte)(framed[bi] ^ kb));
                     }
@@ -709,12 +694,12 @@ namespace WraithByte.Bytecode
             }
         }
 
-        private static void WriteColumn(Stream ms, int[] col)
+        private static void WriteColumn(Stream ms, int[] col, bool allowNull = true)
         {
             for (int i = 0; i < col.Length; i++)
             {
                 int val = col[i];
-                if (val == NullColumnSentinel)
+                if (allowNull && val == NullColumnSentinel)
                 {
                     ms.WriteByte(0);
                 }

@@ -18,6 +18,8 @@ namespace WraithByte.Bytecode
         private Encoding LuaEncoding = Encoding.GetEncoding(28591);
 
         private bool _expectingSetlistData;
+        private int _depth;
+        private readonly bool _extendedOpcodes;
 
         public static Dictionary<Opcode, InstructionType> InstructionMappings = new Dictionary<Opcode, InstructionType>()
         {
@@ -70,17 +72,22 @@ namespace WraithByte.Bytecode
             { Opcode.VarArg, InstructionType.ABC }
         };
 
-        public Deserializer(byte[] input) =>
-            _stream = new MemoryStream(input);
+        public Deserializer(byte[] input, bool extendedOpcodes = false)
+        {
+            _stream = new MemoryStream(input, writable: false);
+            _extendedOpcodes = extendedOpcodes;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public byte[] Read(int size, bool factorEndianness = true)
         {
+            if (size < 0 || size > _stream.Length - _stream.Position)
+                throw new InvalidDataException("Truncated or invalid bytecode field.");
             byte[] bytes = new byte[size];
-            _stream.Read(bytes, 0, size);
+            _stream.ReadExactly(bytes);
 
             if (factorEndianness && (_bigEndian == BitConverter.IsLittleEndian))
-                Array.Reverse(bytes);
+                bytes = bytes.Reverse().ToArray();
 
             return bytes;
         }
@@ -104,12 +111,15 @@ namespace WraithByte.Bytecode
         public string ReadString()
         {
             long c = ReadSizeT();
+            if (c < 0 || c > int.MaxValue || c > _stream.Length - _stream.Position)
+                throw new InvalidDataException("Invalid bytecode string length.");
             int count = (int)c;
 
             if (count == 0)
                 return "";
 
             byte[] val = Read(count, false);
+            if (val[^1] != 0) throw new InvalidDataException("Non-terminated bytecode string.");
             return LuaEncoding.GetString(val, 0, count - 1);
         }
 
@@ -120,7 +130,12 @@ namespace WraithByte.Bytecode
         public Instruction DecodeInstruction(Chunk chunk, int index)
         {
             int code = ReadInt32();
-            Instruction i = new Instruction(chunk, (Opcode)(code & 0x3F));
+            int rawOpcode = code & 0x3F;
+            if (!_expectingSetlistData && rawOpcode > (_extendedOpcodes ? 44 : 37))
+                throw new InvalidDataException($"Unknown opcode {rawOpcode}.");
+            // The archive's IR inserts seven custom operators after Lua 5.1 POW.
+            int mappedOpcode = !_extendedOpcodes && rawOpcode >= 18 ? rawOpcode + 7 : rawOpcode;
+            Instruction i = new Instruction(chunk, _expectingSetlistData ? Opcode.NOP : (Opcode)mappedOpcode);
 
             i.Data = code;
 
@@ -162,11 +177,12 @@ namespace WraithByte.Bytecode
         {
             List<Instruction> instructions = new List<Instruction>();
 
-            int Count = ReadInt32();
+            int Count = ReadCount();
 
             for (int i = 0; i < Count; i++)
                 instructions.Add(DecodeInstruction(chunk, i));
 
+            if (_expectingSetlistData) throw new InvalidDataException("Missing SETLIST data word.");
             return instructions;
         }
 
@@ -195,6 +211,8 @@ namespace WraithByte.Bytecode
                     c.Type = ConstantType.String;
                     c.Data = ReadString();
                     break;
+                default:
+                    throw new InvalidDataException($"Unknown constant kind {Type}.");
             }
 
             return c;
@@ -204,7 +222,7 @@ namespace WraithByte.Bytecode
         {
             List<Constant> constants = new List<Constant>();
 
-            int Count = ReadInt32();
+            int Count = ReadCount();
 
             for (int i = 0; i < Count; i++)
                 constants.Add(DecodeConstant());
@@ -212,8 +230,17 @@ namespace WraithByte.Bytecode
             return constants;
         }
 
+        private int ReadCount()
+        {
+            int count = ReadInt32();
+            if (count < 0 || count > _stream.Length - _stream.Position)
+                throw new InvalidDataException("Invalid bytecode item count.");
+            return count;
+        }
+
         public Chunk DecodeChunk()
         {
+            if (++_depth > 200) throw new InvalidDataException("Prototype nesting exceeds 200.");
             Chunk c = new Chunk
             {
                 Name = ReadString(),
@@ -237,21 +264,23 @@ namespace WraithByte.Bytecode
             foreach (var inst in c.Instructions)
                 inst.SetupReferences();
 
-            int count = ReadInt32();
+            int count = ReadCount();
+            if (count > c.Instructions.Count) throw new InvalidDataException("Invalid line information.");
             for (int i = 0; i < count; i++)
                 c.Instructions[i].Line = ReadInt32();
 
-            count = ReadInt32();
+            count = ReadCount();
             for (int i = 0; i < count; i++)
             {
                 ReadString();
                 ReadInt32();
                 ReadInt32();
             }
-            count = ReadInt32();
+            count = ReadCount();
             for (int i = 0; i < count; i++)
                 c.Upvalues.Add(ReadString());
 
+            _depth--;
             return c;
         }
 
@@ -259,7 +288,7 @@ namespace WraithByte.Bytecode
         {
             List<Chunk> Chunks = new List<Chunk>();
 
-            int count = ReadInt32();
+            int count = ReadCount();
 
             for (int i = 0; i < count; i++)
                 Chunks.Add(DecodeChunk());
@@ -272,26 +301,24 @@ namespace WraithByte.Bytecode
             int header = ReadInt32();
 
             if (header != 0x1B4C7561 && header != 0x61754C1B)
-                throw new Exception("Invalid luac file.");
+                throw new InvalidDataException("Invalid luac file.");
 
             if (ReadByte() != 0x51)
-                throw new Exception("Only Lua 5.1 is supported.");
+                throw new InvalidDataException("Only Lua 5.1 is supported.");
 
-            ReadByte();
-
-            _bigEndian = ReadByte() == 0;
-
-            ReadByte();
-
+            if (ReadByte() != 0) throw new InvalidDataException("Unsupported bytecode format.");
+            byte endian = ReadByte();
+            if (endian > 1) throw new InvalidDataException("Invalid byte order.");
+            _bigEndian = endian == 0;
+            if (ReadByte() != 4) throw new InvalidDataException("Expected 32-bit Lua integers.");
             _sizeSizeT = ReadByte();
-
-            ReadByte();
-
+            if (_sizeSizeT != 4 && _sizeSizeT != 8) throw new InvalidDataException("Unsupported size_t width.");
+            if (ReadByte() != 4) throw new InvalidDataException("Expected 32-bit instructions.");
             _sizeNumber = ReadByte();
-
-            ReadByte();
+            if (_sizeNumber != 8 || ReadByte() != 0) throw new InvalidDataException("Expected floating-point IEEE-754 doubles.");
 
             Chunk c = DecodeChunk();
+            if (_stream.Position != _stream.Length) throw new InvalidDataException("Unexpected trailing bytecode.");
             return c;
         }
     }

@@ -1,26 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
+namespace WraithByte.Extensions;
 
-namespace WraithByte.Extensions
+public static class IEnumerableExtensions
 {
-    public static class IEnumerableExtensions
+    public static void Shuffle<T>(this IList<T> values)
     {
-        private static Random _rnd = new Random();
-
-        public static void Shuffle<T>(this IList<T> list)
+        for (int i = values.Count - 1; i > 0; i--)
         {
-            for (var i = 0; i < list.Count; i++)
-                list.Swap(i, _rnd.Next(i, list.Count));
+            int j = RandomNumberGenerator.GetInt32(i + 1);
+            (values[i], values[j]) = (values[j], values[i]);
         }
-
-        public static void Swap<T>(this IList<T> list, int i, int j)
-        {
-            var temp = list[i];
-            list[i] = list[j];
-            list[j] = temp;
-        }
-
-        public static T Random<T>(this IList<T> list) =>
-            list[_rnd.Next(0, list.Count)];
     }
+    public static void Swap<T>(this IList<T> values, int i, int j) => (values[i], values[j]) = (values[j], values[i]);
+    public static T Random<T>(this IList<T> values) => values[RandomNumberGenerator.GetInt32(values.Count)];
 }

@@ -5,7 +5,7 @@ namespace WraithByte.Obfuscation.Opcodes
 {
     public class OpGt : VOpcode
     {
-        public override string OverrideString { get; set; } = "if(Stk[Inst[OP_A]]>Stk[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
+        public override string OverrideString { get; set; } = "if not(Stk[Inst[OP_A]]<=Stk[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
 
         public override bool IsInstruction(Instruction instruction) =>
             instruction.OpCode == Opcode.Le && instruction.A != 0 && instruction.B <= 255 && instruction.C <= 255;
@@ -24,7 +24,7 @@ namespace WraithByte.Obfuscation.Opcodes
 
     public class OpGtB : VOpcode
     {
-        public override string OverrideString { get; set; } = "if(Const[Inst[OP_A]]>Stk[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
+        public override string OverrideString { get; set; } = "if not(Const[Inst[OP_A]]<=Stk[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
 
         public override bool IsInstruction(Instruction instruction) =>
             instruction.OpCode == Opcode.Le && instruction.A != 0 && instruction.B > 255 && instruction.C <= 255;
@@ -43,7 +43,7 @@ namespace WraithByte.Obfuscation.Opcodes
 
     public class OpGtC : VOpcode
     {
-        public override string OverrideString { get; set; } = "if(Stk[Inst[OP_A]]>Const[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
+        public override string OverrideString { get; set; } = "if not(Stk[Inst[OP_A]]<=Const[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
 
         public override bool IsInstruction(Instruction instruction) =>
             instruction.OpCode == Opcode.Le && instruction.A != 0 && instruction.B <= 255 && instruction.C > 255;
@@ -63,7 +63,7 @@ namespace WraithByte.Obfuscation.Opcodes
 
     public class OpGtBC : VOpcode
     {
-        public override string OverrideString { get; set; } = "if(Const[Inst[OP_A]]>Const[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
+        public override string OverrideString { get; set; } = "if not(Const[Inst[OP_A]]<=Const[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
 
         public override bool IsInstruction(Instruction instruction) =>
             instruction.OpCode == Opcode.Le && instruction.A != 0 && instruction.B > 255 && instruction.C > 255;

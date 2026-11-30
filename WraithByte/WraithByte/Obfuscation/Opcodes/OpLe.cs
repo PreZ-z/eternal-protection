@@ -6,15 +6,12 @@ namespace WraithByte.Obfuscation.Opcodes
     public class OpLe : VOpcode
     {
         public override string OverrideString { get; set; } = "if(Stk[Inst[OP_A]]<=Stk[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
+
         public override bool IsInstruction(Instruction instruction) =>
             instruction.OpCode == Opcode.Le && instruction.A == 0 && instruction.B <= 255 && instruction.C <= 255;
-        public override string GetObfuscated(ObfuscationContext context) => OverrideString;
-        public override string[] GetHandlerVariants(ObfuscationContext context) => new[]
-        {
-            "if(Stk[Inst[OP_A]]<=Stk[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;",
-            "local _l=Stk[Inst[OP_A]];local _r=Stk[Inst[OP_C]];if _l<=_r then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;",
-            "do local _cmp=Stk[Inst[OP_A]]<=Stk[Inst[OP_C]];if _cmp then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;end;",
-        };
+
+        public override string GetObfuscated(ObfuscationContext context) =>
+            OverrideString;
 
         public override void Mutate(Instruction instruction)
         {
@@ -28,14 +25,12 @@ namespace WraithByte.Obfuscation.Opcodes
     public class OpLeB : VOpcode
     {
         public override string OverrideString { get; set; } = "if(Const[Inst[OP_A]]<=Stk[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
+
         public override bool IsInstruction(Instruction instruction) =>
             instruction.OpCode == Opcode.Le && instruction.A == 0 && instruction.B > 255 && instruction.C <= 255;
-        public override string GetObfuscated(ObfuscationContext context) => OverrideString;
-        public override string[] GetHandlerVariants(ObfuscationContext context) => new[]
-        {
-            "if(Const[Inst[OP_A]]<=Stk[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;",
-            "local _l=Const[Inst[OP_A]];local _r=Stk[Inst[OP_C]];if _l<=_r then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;",
-        };
+
+        public override string GetObfuscated(ObfuscationContext context) =>
+            OverrideString;
 
         public override void Mutate(Instruction instruction)
         {
@@ -49,14 +44,12 @@ namespace WraithByte.Obfuscation.Opcodes
     public class OpLeC : VOpcode
     {
         public override string OverrideString { get; set; } = "if(Stk[Inst[OP_A]]<=Const[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
+
         public override bool IsInstruction(Instruction instruction) =>
             instruction.OpCode == Opcode.Le && instruction.A == 0 && instruction.B <= 255 && instruction.C > 255;
-        public override string GetObfuscated(ObfuscationContext context) => OverrideString;
-        public override string[] GetHandlerVariants(ObfuscationContext context) => new[]
-        {
-            "if(Stk[Inst[OP_A]]<=Const[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;",
-            "local _l=Stk[Inst[OP_A]];local _r=Const[Inst[OP_C]];if _l<=_r then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;",
-        };
+
+        public override string GetObfuscated(ObfuscationContext context) =>
+            OverrideString;
 
         public override void Mutate(Instruction instruction)
         {
@@ -71,14 +64,12 @@ namespace WraithByte.Obfuscation.Opcodes
     public class OpLeBC : VOpcode
     {
         public override string OverrideString { get; set; } = "if(Const[Inst[OP_A]]<=Const[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;";
+
         public override bool IsInstruction(Instruction instruction) =>
             instruction.OpCode == Opcode.Le && instruction.A == 0 && instruction.B > 255 && instruction.C > 255;
-        public override string GetObfuscated(ObfuscationContext context) => OverrideString;
-        public override string[] GetHandlerVariants(ObfuscationContext context) => new[]
-        {
-            "if(Const[Inst[OP_A]]<=Const[Inst[OP_C]])then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;",
-            "local _l=Const[Inst[OP_A]];local _r=Const[Inst[OP_C]];if _l<=_r then InstrPoint=InstrPoint+1;else InstrPoint=Inst[OP_B];end;",
-        };
+
+        public override string GetObfuscated(ObfuscationContext context) =>
+            OverrideString;
 
         public override void Mutate(Instruction instruction)
         {

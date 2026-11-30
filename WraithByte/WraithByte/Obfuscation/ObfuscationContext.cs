@@ -1,4 +1,5 @@
 using WraithByte.Bytecode;
+using WraithByte.Obfuscation.Encryption;
 using WraithByte.Bytecode.IR;
 using WraithByte.Extensions;
 using System;
@@ -45,13 +46,16 @@ namespace WraithByte.Obfuscation
         public long CheckConst1, CheckConst2, CheckConst3;
     }
 
-    public class ObfuscationContext
+    public class ObfuscationContext : IDisposable
     {
         public const long GateModulus = 2092620667L;
         public const uint GateMagic = 1327480858u;
         public const uint VMInternalDecryptorKey = 28323167u;
         public const int HashModulus = 2147483647;
 
+        public AuthenticatedEncryption Cipher { get; }
+        public void Dispose() => Cipher.Dispose();
+        public List<string> LayoutDescriptions { get; } = new();
         public Chunk HeadChunk;
         public ChunkStep[] ChunkSteps;
         public InstructionStep1[] InstructionSteps1;
@@ -79,24 +83,10 @@ namespace WraithByte.Obfuscation
         public byte CxReset;
         public uint FnvOffset = 2166136261u;
         public uint FnvPrime = 16777619u;
-        // Per-build XorShift32 LRL-form triplet (<<A, >>B, <<C)
-        public int[] XsShifts;
-        // Per-build LCG pair A: multiplier (odd) + increment
-        public uint LcgAMul, LcgAInc;
-        // Per-build LCG pair B: multiplier (odd) + increment
-        public uint LcgBMul, LcgBInc;
-        // Per-build state initialization constants
-        public uint StateInitA, StateInitB, StateInitC;
-        // Per-build FNV secondary constant (XORed into fnv each byte)
-        public uint FnvSecondary;
-        // Per-build key byte divisors per mode (one of {16,256,4096,65536,1048576,16777216})
-        public uint[] KeyByteDivs;
         public int[] SlotTags;
         public GateFoldRound GateConfig;
 
         public int[] PermMapping = { 1, 2, 3, 4, 5, 6, 7, 8 };
-
-        public Dictionary<string, string> VmVarNames;
 
         public ObfuscationContext(Chunk chunk)
         {
@@ -123,6 +113,7 @@ namespace WraithByte.Obfuscation
             IXorKey2 = RandomNumberGenerator.GetInt32(1, 256);
 
             BuildSeed = NextU32(nonZero: true);
+            Cipher = new AuthenticatedEncryption(BuildSeed);
             MainSalt = (uint)RandomNumberGenerator.GetInt32(100, 1000000);
             MainBase = NextU32();
             WideKind = RandomNumberGenerator.GetInt32(2, 16);
@@ -147,30 +138,6 @@ namespace WraithByte.Obfuscation
             UnpackPath = new[] { k0, k1u, RandomNumberGenerator.GetInt32(15, 220), RandomNumberGenerator.GetInt32(15, 220) };
             TokenPath = new[] { k0, k1t, RandomNumberGenerator.GetInt32(15, 220) };
 
-            // Per-build XorShift32 LRL triplet
-            var (xsa, xsb, xsc) = XsLrlTriples[RandomNumberGenerator.GetInt32(XsLrlTriples.Length)];
-            XsShifts = new[] { xsa, xsb, xsc };
-
-            // Per-build LCG params
-            LcgAMul = NextOddU32();
-            LcgAInc = NextU32(nonZero: true);
-            LcgBMul = NextOddU32();
-            LcgBInc = NextU32(nonZero: true);
-
-            // Per-build state init constants (odd for better avalanche)
-            StateInitA = NextOddU32();
-            StateInitB = NextOddU32();
-            StateInitC = NextOddU32();
-
-            // Per-build FNV secondary constant
-            FnvSecondary = NextU32(nonZero: true);
-
-            // Per-build key byte divisors (one per mode 0-7)
-            uint[] kDivPool = { 16u, 256u, 4096u, 65536u, 1048576u, 16777216u };
-            KeyByteDivs = new uint[8];
-            for (int i = 0; i < 8; i++)
-                KeyByteDivs[i] = kDivPool[RandomNumberGenerator.GetInt32(kDivPool.Length)];
-
             CxInitState = (byte)RandomNumberGenerator.GetInt32(1, 256);
             CxMul = (byte)(RandomNumberGenerator.GetInt32(17, 120) * 2 + 1);
             CxAdd = (byte)RandomNumberGenerator.GetInt32(13, 251);
@@ -182,43 +149,6 @@ namespace WraithByte.Obfuscation
             SlotTags = tagPool.ToArray();
 
             GateConfig = BuildGateFoldConfig();
-            VmVarNames = BuildVmVarNames();
-        }
-
-        private static string GenVmIdent(HashSet<string> used)
-        {
-            string id;
-            do
-            {
-                var buf = new byte[4];
-                RandomNumberGenerator.Fill(buf);
-                id = "v" + Convert.ToHexString(buf).ToLower();
-            } while (!used.Add(id));
-            return id;
-        }
-
-        private static Dictionary<string, string> BuildVmVarNames()
-        {
-            var used = new HashSet<string>();
-            string G() => GenVmIdent(used);
-            return new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["Stk"]      = G(),
-                ["InstrPoint"] = G(),
-                ["Top"]      = G(),
-                ["_pc"]      = G(),
-                ["Enum"]     = G(),
-                ["Const"]    = G(),
-                ["Lupvals"]  = G(),
-                ["Col_Enum"] = G(),
-                ["Col_A"]    = G(),
-                ["Col_B"]    = G(),
-                ["Col_C"]    = G(),
-                ["Col_Bx"]   = G(),
-                ["Col_E"]    = G(),
-                ["Col_F"]    = G(),
-                ["Col_Data"] = G(),
-            };
         }
 
         public static long GateFold(long w, long a, long result, long b, long c)
@@ -250,16 +180,6 @@ namespace WraithByte.Obfuscation
             } while (v == forbidden);
             return v;
         }
-
-        // Validated XorShift32 LRL-form (<<A >>B <<C) triplets from Marsaglia 2003
-        private static readonly (int A, int B, int C)[] XsLrlTriples =
-        {
-            (1,3,10),(1,5,16),(1,5,19),(2,7,9),(3,1,14),(3,13,7),
-            (4,7,19),(5,9,1),(5,13,6),(5,14,1),(5,23,7),(6,1,11),
-            (6,17,9),(7,1,9),(7,13,3),(8,7,23),(8,9,23),(9,5,1),
-            (9,11,19),(10,9,25),(11,15,25),(12,11,13),(13,7,17),
-            (14,1,15),(15,1,29),(17,15,27),(19,7,11),(21,9,29),(23,9,11)
-        };
 
         private static GateFoldRound BuildGateFoldConfig()
         {
