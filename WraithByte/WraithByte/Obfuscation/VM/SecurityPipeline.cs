@@ -820,7 +820,9 @@ do
     local tag = ""__WB_GATE_TAG__""
     do
         local __s = true
-        local __gi = debug and debug.getinfo
+        local __di = debug and debug.info
+        local __dgi = debug and debug.getinfo
+        local __dgu = debug and debug.getupvalue
 
         if rawget(_G, ""DEX_N"") ~= nil then __s = false end
         if rawget(_G, ""__DEX_UD_MT__"") ~= nil then __s = false end
@@ -832,19 +834,80 @@ do
         if rawget(_G, ""LUNR_real_pcall"") ~= nil then __s = false end
         if rawget(_G, ""LUNR_real_xpcall"") ~= nil then __s = false end
         if rawget(_G, ""LUNR_LAST_TRACE"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_BUFFER_LIB"") ~= nil then __s = false end
         if rawget(_G, ""__EternalHostIoLocked"") ~= nil then __s = false end
         if rawget(_G, ""__EternalPendingHostWrites"") ~= nil then __s = false end
         if rawget(_G, ""__EternalHostIoRefusals"") ~= nil then __s = false end
         if rawget(_G, ""QuantizeFloat32"") ~= nil then __s = false end
         if rawget(_G, ""__EternalSafeHostWrite"") ~= nil then __s = false end
         if rawget(_G, ""__EternalFlushPendingHostWrites"") ~= nil then __s = false end
+        if rawget(_G, ""SafeStringLibrary"") ~= nil then __s = false end
+        if rawget(_G, ""FileSystem"") ~= nil then __s = false end
 
         pcall(function()
-            local __tf = typeof
-            if __tf ~= nil then
-                if __tf(game) ~= ""DataModel"" then __s = false end
-                if __tf(workspace) ~= ""Workspace"" then __s = false end
+            if type(game) ~= ""userdata"" then __s = false end
+            if typeof and typeof(game) ~= ""Instance"" then __s = false end
+            if game.ClassName ~= ""DataModel"" then __s = false end
+        end)
+        pcall(function()
+            if type(workspace) ~= ""userdata"" then __s = false end
+            if typeof and typeof(workspace) ~= ""Instance"" then __s = false end
+        end)
+        pcall(function()
+            if type(Enum) ~= ""userdata"" then __s = false end
+            if typeof and typeof(Enum) ~= ""Enums"" then __s = false end
+        end)
+        pcall(function()
+            local mt1 = getmetatable(game)
+            if mt1 ~= ""The metatable is locked"" then __s = false end
+            local mt2 = getmetatable(workspace)
+            if mt2 ~= ""The metatable is locked"" then __s = false end
+        end)
+        pcall(function()
+            if not workspace:IsDescendantOf(game) then __s = false end
+            if not game:IsAncestorOf(workspace) then __s = false end
+        end)
+        pcall(function()
+            if type(script) ~= ""userdata"" then __s = false end
+            local sc = script.ClassName
+            if sc ~= ""LocalScript"" and sc ~= ""Script"" and sc ~= ""ModuleScript"" then __s = false end
+        end)
+        pcall(function()
+            if Vector3 ~= nil then
+                local ok, v = pcall(Vector3.new, 1, 2, 3)
+                if ok then
+                    if type(v) ~= ""userdata"" then __s = false end
+                    if typeof and typeof(v) ~= ""Vector3"" then __s = false end
+                end
             end
+        end)
+        pcall(function()
+            if CFrame ~= nil then
+                local ok, cf = pcall(CFrame.new, 0, 0, 0)
+                if ok then
+                    if type(cf) ~= ""userdata"" then __s = false end
+                    if typeof and typeof(cf) ~= ""CFrame"" then __s = false end
+                end
+            end
+        end)
+        pcall(function()
+            if newproxy ~= nil then
+                local p = newproxy(true)
+                if type(p) ~= ""userdata"" then __s = false end
+            end
+        end)
+        pcall(function()
+            if getfenv ~= nil then
+                local e0 = getfenv(0)
+                if type(e0) == ""table"" then
+                    local gm = rawget(e0, ""game"")
+                    if gm ~= nil and type(gm) ~= ""userdata"" then __s = false end
+                end
+            end
+        end)
+        pcall(function()
+            local ok1, svc = pcall(function() return game:GetService(""RunService"") end)
+            if ok1 and type(svc) ~= ""userdata"" then __s = false end
         end)
 
         pcall(function()
@@ -853,85 +916,77 @@ do
             end
         end)
 
-        if __gi ~= nil then
-            pcall(function()
-                local __i = __gi(math.floor, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(math.abs, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(rawequal, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(rawget, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(rawset, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(setmetatable, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(type, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(pairs, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(next, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(pcall, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(select, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(tostring, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(tonumber, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(string.byte, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
-            pcall(function()
-                local __i = __gi(string.format, ""S"")
-                if __i and __i.what == ""Lua"" then __s = false end
-            end)
+        if __di ~= nil then
+            local function __chkC(fn)
+                if fn ~= nil then
+                    local ok, src = pcall(__di, fn, ""s"")
+                    if ok and src ~= ""[C]"" then __s = false end
+                end
+            end
+            __chkC(math.floor); __chkC(math.abs); __chkC(math.ceil)
+            __chkC(math.sqrt); __chkC(math.max); __chkC(math.min)
+            __chkC(rawequal); __chkC(rawget); __chkC(rawset)
+            __chkC(setmetatable); __chkC(getmetatable)
+            __chkC(type); __chkC(pairs); __chkC(next)
+            __chkC(pcall); __chkC(xpcall); __chkC(select)
+            __chkC(tostring); __chkC(tonumber)
+            __chkC(error); __chkC(assert)
+            __chkC(string.byte); __chkC(string.char)
+            __chkC(string.format); __chkC(string.sub)
+            __chkC(string.rep); __chkC(string.find)
+            __chkC(table.insert); __chkC(table.remove); __chkC(table.concat)
+            __chkC(table.unpack or unpack)
+            if task then __chkC(task.spawn); __chkC(task.defer); __chkC(task.wait) end
+            if bit32 then __chkC(bit32.bxor); __chkC(bit32.band); __chkC(bit32.bor) end
+            if coroutine then __chkC(coroutine.create); __chkC(coroutine.resume); __chkC(coroutine.yield) end
+        end
+
+        if __dgi ~= nil then
+            local function __chkCold(fn)
+                if fn ~= nil then
+                    local ok, info = pcall(__dgi, fn, ""S"")
+                    if ok and info and info.what == ""Lua"" then __s = false end
+                end
+            end
+            __chkCold(math.floor); __chkCold(rawequal)
+            __chkCold(setmetatable); __chkCold(type)
+            __chkCold(pairs); __chkCold(pcall)
+            __chkCold(select); __chkCold(tostring)
+            __chkCold(string.byte); __chkCold(string.format)
+        end
+
+        if __dgu ~= nil then
+            local function __chkUpv(fn)
+                if fn ~= nil then
+                    local ok, n = pcall(__dgu, fn, 1)
+                    if ok and n ~= nil then __s = false end
+                end
+            end
+            __chkUpv(math.floor); __chkUpv(rawget)
+            __chkUpv(pairs); __chkUpv(type)
+            __chkUpv(pcall); __chkUpv(select)
+            __chkUpv(tostring); __chkUpv(setmetatable)
         end
 
         pcall(function()
             local __t = {}
-            local __mt = { __index = function() return nil end, __newindex = function() end }
+            local __mt = { __index = function(_, k) return ""X""..k end, __newindex = function() end }
             setmetatable(__t, __mt)
-            if rawget(__t, 1) ~= nil then __s = false end
-            local __r = rawequal(__t, __t)
-            if __r ~= true then __s = false end
+            if rawget(__t, ""k"") ~= nil then __s = false end
+            if rawequal(__t, __t) ~= true then __s = false end
+            local ok, v = pcall(function() return __t.test end)
+            if not ok or v ~= ""Xtest"" then __s = false end
+            rawset(__t, ""raw"", 99)
+            if rawget(__t, ""raw"") ~= 99 then __s = false end
         end)
 
         pcall(function()
-            if Vector3 ~= nil then
-                local __ok, __v = pcall(Vector3.new, 1, 2, 3)
-                if __ok then
-                    local __tf = typeof
-                    if __tf ~= nil and __tf(__v) ~= ""Vector3"" then __s = false end
-                end
+            local ok, folder = pcall(Instance.new, ""Folder"")
+            if ok then
+                if type(folder) ~= ""userdata"" then __s = false end
+                if typeof and typeof(folder) ~= ""Instance"" then __s = false end
+                if folder.ClassName ~= ""Folder"" then __s = false end
+                pcall(function() folder:Destroy() end)
             end
         end)
 
