@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>WraithByte</AssemblyName>
+    <AssemblyName>WraithByte.Core</AssemblyName>
     <PackageId>WraithByte.Core</PackageId>
     <RootNamespace>WraithByte</RootNamespace>
     <IsPackable>false</IsPackable>
