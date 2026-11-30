@@ -739,6 +739,51 @@ local burner_move = stack
 ENV_REPLACE
 
 local NewEnv = Env;
+
+do
+    local __wb_safe = true
+
+    -- DEX: typeof(game) "DataModel" yerine "Instance" doner
+    pcall(function()
+        local __tf = typeof
+        if __tf ~= nil then
+            local __tg = __tf(game)
+            if __tg ~= ""DataModel"" then
+                __wb_safe = false
+            end
+        end
+    end)
+
+    -- DEX global isaretleri
+    if rawget(_G, ""DEX_N"") ~= nil then __wb_safe = false end
+    if rawget(_G, ""__DEX_UD_MT__"") ~= nil then __wb_safe = false end
+
+    -- LUNR / debug hook algilama
+    pcall(function()
+        if debug and type(debug.gethook) == ""function"" then
+            local __wbh = debug.gethook()
+            if __wbh ~= nil then
+                __wb_safe = false
+            end
+        end
+    end)
+
+    -- Luau: math fonksiyonlari C closure olmali, wrapper degil
+    pcall(function()
+        local __mi = debug and debug.getinfo
+        if __mi ~= nil then
+            local __mf = __mi(math.floor, ""S"")
+            if __mf and __mf.what == ""Lua"" then
+                __wb_safe = false
+            end
+        end
+    end)
+
+    if not __wb_safe then
+        while true do end
+    end
+end
+
 if PersistentStack then
     stack = PersistentStack;
     while true do end
