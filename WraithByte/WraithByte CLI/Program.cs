@@ -82,7 +82,7 @@ namespace WraithByte.CLI
             }
 
             Directory.CreateDirectory("temp");
-            if (!WraithByte.Obfuscate("temp", inputFile, settings, out string err))
+            if (!WraithbyteEngine.Obfuscate("temp", inputFile, settings, out string err))
             {
                 Console.WriteLine("ERR: " + err);
                 Environment.ExitCode = 1;
