@@ -6,6 +6,7 @@ on:
     branches: [master, ccr-0bd693da-up9gr7]
     paths:
       - 'WraithByte/**'
+      - 'samples/**'
 
 jobs:
   build-and-obfuscate:
@@ -23,50 +24,12 @@ jobs:
             -c Release --nologo -r linux-x64 --self-contained false \
             -o /tmp/cli_out
 
-      - name: Create sample script
-        run: |
-          cat > /tmp/sample.lua << 'EOF'
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-
-local function greet(player)
-    local msg = "Hello, " .. player.Name .. "!"
-    print(msg)
-    return msg
-end
-
-local function onPlayerAdded(player)
-    greet(player)
-    player.CharacterAdded:Connect(function(char)
-        local humanoid = char:WaitForChild("Humanoid")
-        humanoid.Died:Connect(function()
-            print(player.Name .. " died")
-        end)
-    end)
-end
-
-Players.PlayerAdded:Connect(onPlayerAdded)
-
-for _, p in ipairs(Players:GetPlayers()) do
-    onPlayerAdded(p)
-end
-
-local counter = 0
-RunService.Heartbeat:Connect(function(dt)
-    counter = counter + dt
-    if counter >= 60 then
-        counter = 0
-        print("1 minute passed")
-    end
-end)
-EOF
-
-      - name: Obfuscate
+      - name: Obfuscate sample
         run: |
           mkdir -p /tmp/workdir
           cd /tmp/workdir
-          dotnet /tmp/cli_out/WraithByte.dll /tmp/sample.lua --dynamic-opcodes
-          echo "--- obfuscated output ---"
+          dotnet /tmp/cli_out/WraithByte.dll "$GITHUB_WORKSPACE/samples/test.lua" --dynamic-opcodes
+          echo "=== OBFUSCATED OUTPUT ==="
           cat out.lua
           cp out.lua /tmp/obfuscated.lua
 
@@ -74,7 +37,7 @@ EOF
         uses: actions/upload-artifact@v4
         with:
           name: sample-original
-          path: /tmp/sample.lua
+          path: samples/test.lua
 
       - name: Upload obfuscated
         uses: actions/upload-artifact@v4
