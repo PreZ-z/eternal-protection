@@ -819,51 +819,123 @@ do
     local c1, c2, c3 = __WB_GATE_C1__, __WB_GATE_C2__, __WB_GATE_C3__
     local tag = ""__WB_GATE_TAG__""
     do
-        local __wb_safe = true
+        local __s = true
+        local __gi = debug and debug.getinfo
+
+        if rawget(_G, ""DEX_N"") ~= nil then __s = false end
+        if rawget(_G, ""__DEX_UD_MT__"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_REAL_G"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_FIDELITY"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_IDENTITY"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_USERID"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_ORIGINAL_LOAD"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_real_pcall"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_real_xpcall"") ~= nil then __s = false end
+        if rawget(_G, ""LUNR_LAST_TRACE"") ~= nil then __s = false end
+        if rawget(_G, ""__EternalHostIoLocked"") ~= nil then __s = false end
+        if rawget(_G, ""__EternalPendingHostWrites"") ~= nil then __s = false end
+        if rawget(_G, ""__EternalHostIoRefusals"") ~= nil then __s = false end
+        if rawget(_G, ""QuantizeFloat32"") ~= nil then __s = false end
+        if rawget(_G, ""__EternalSafeHostWrite"") ~= nil then __s = false end
+        if rawget(_G, ""__EternalFlushPendingHostWrites"") ~= nil then __s = false end
 
         pcall(function()
             local __tf = typeof
             if __tf ~= nil then
-                local __tg = __tf(game)
-                if __tg ~= ""DataModel"" then __wb_safe = false end
+                if __tf(game) ~= ""DataModel"" then __s = false end
+                if __tf(workspace) ~= ""Workspace"" then __s = false end
             end
         end)
-
-        if rawget(_G, ""DEX_N"") ~= nil then __wb_safe = false end
-        if rawget(_G, ""__DEX_UD_MT__"") ~= nil then __wb_safe = false end
 
         pcall(function()
             if debug and type(debug.gethook) == ""function"" then
-                local __wbh = debug.gethook()
-                if __wbh ~= nil then __wb_safe = false end
+                if debug.gethook() ~= nil then __s = false end
             end
+        end)
+
+        if __gi ~= nil then
+            pcall(function()
+                local __i = __gi(math.floor, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(math.abs, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(rawequal, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(rawget, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(rawset, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(setmetatable, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(type, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(pairs, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(next, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(pcall, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(select, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(tostring, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(tonumber, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(string.byte, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+            pcall(function()
+                local __i = __gi(string.format, ""S"")
+                if __i and __i.what == ""Lua"" then __s = false end
+            end)
+        end
+
+        pcall(function()
+            local __t = {}
+            local __mt = { __index = function() return nil end, __newindex = function() end }
+            setmetatable(__t, __mt)
+            if rawget(__t, 1) ~= nil then __s = false end
+            local __r = rawequal(__t, __t)
+            if __r ~= true then __s = false end
         end)
 
         pcall(function()
-            local __mi = debug and debug.getinfo
-            if __mi ~= nil then
-                local __mf = __mi(math.floor, ""S"")
-                if __mf and __mf.what == ""Lua"" then __wb_safe = false end
+            if Vector3 ~= nil then
+                local __ok, __v = pcall(Vector3.new, 1, 2, 3)
+                if __ok then
+                    local __tf = typeof
+                    if __tf ~= nil and __tf(__v) ~= ""Vector3"" then __s = false end
+                end
             end
         end)
 
-        pcall(function()
-            local __mi = debug and debug.getinfo
-            if __mi ~= nil then
-                local __ri = __mi(rawequal, ""S"")
-                if __ri and __ri.what == ""Lua"" then __wb_safe = false end
-            end
-        end)
-
-        pcall(function()
-            local __mi = debug and debug.getinfo
-            if __mi ~= nil then
-                local __si = __mi(setmetatable, ""S"")
-                if __si and __si.what == ""Lua"" then __wb_safe = false end
-            end
-        end)
-
-        if not __wb_safe then
+        if not __s then
             (function() while true do end end)()
         end
     end

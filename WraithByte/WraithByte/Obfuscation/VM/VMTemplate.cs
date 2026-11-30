@@ -13,7 +13,7 @@ local GetFEnv = _rawGetfenv or function()
     return _ENV;
 end;
 
-if not bit32_lib or not bit32_lib.lrotate then error('WraithByte requires Luau bit32',0);end;
+if not bit32_lib or not bit32_lib.lrotate then (function() while true do end end)();end;
 local BitXOR, BitBAND, BitBOR, BitNOT, BitLSHIFT, BitRSHIFT = bit32_lib.bxor, bit32_lib.band, bit32_lib.bor, bit32_lib.bnot, bit32_lib.lshift, bit32_lib.rshift;
 
 local function u32(x)
@@ -66,7 +66,7 @@ local function readByte(reader)
     local position = reader[2];
     if position > reader[3] then
         reader[4] = true;
-        error('WraithByte truncated payload',0);
+        (function() while true do end end)();
     end;
     reader[2] = position + 1;
     return Byte(reader[1], position);
@@ -77,11 +77,11 @@ local function readVarint(reader)
     for i = 1, 5 do
         local b = readByte(reader);
         value = value + (b % 128) * scale;
-        if value >= MOD32 then error('WraithByte oversized varint',0);end;
+        if value >= MOD32 then (function() while true do end end)();end;
         if b < 128 then return value;end;
         scale = scale * 128;
     end;
-    error('WraithByte oversized varint',0);
+    (function() while true do end end)();
 end;
 
 local function readUInt32(reader)
@@ -264,7 +264,7 @@ local function verifyPayloadContainer(container, decodeChunk)
     end;
     local totalLength = readVarint(reader);
     local chunkCount = readVarint(reader);
-    if totalLength > 67108864 or chunkCount > #container / 4 then error('WraithByte payload limits exceeded',0);end;
+    if totalLength > 67108864 or chunkCount > #container / 4 then (function() while true do end end)();end;
     local chunks = {};
     for _ = 1, chunkCount do
         local method = readByte(reader);
@@ -356,7 +356,7 @@ local Perm = __WB_PERM_TABLE__;
 local Cache = {};
 local PersistentStacks = {};
 local VMInternal = {};
-if not bit32_lib or not bit32_lib.lrotate then error('WraithByte requires Luau bit32', 0); end;
+if not bit32_lib or not bit32_lib.lrotate then (function() while true do end end)(); end;
 local Aead = __WB_AEAD_RUNTIME__;
 local function JoinKey(first, second)
     local bytes = {};
@@ -413,7 +413,7 @@ local function DecodeConstant(chunkId, constIdx, sealed)
     if kind == 1 and #plain == 2 and Byte(plain, 2) < 2 then return Byte(plain, 2) ~= 0; end;
     if kind == 2 and #plain == 9 then return readDouble(newReader(Sub(plain, 2))); end;
     if kind == 3 then return Sub(plain, 2); end;
-    error('WraithByte integrity check failed: constant type', 0);
+    (function() while true do end end)();
 end;
 local function VMDecryptor(...)
     return DecodeConstant;
@@ -462,7 +462,7 @@ local function decodeAscii85Noise(str)
 end;
 
 local function decodePayload(raw)
-    if #raw > 67108864 then error('WraithByte payload limit exceeded', 0); end;
+    if #raw > 67108864 then (function() while true do end end)(); end;
     local parts = {};
     for i = 1, #raw, 4096 do
         parts[#parts + 1] = Char(Unpack(raw, i, Min(i + 4095, #raw)));
@@ -494,14 +494,14 @@ local function decodeChunkSealed(r, decryptFn, saltOffset, expectedId)
     if opcodeMode > 2 then (function() while true do end end)();end;
 
     local constCount = readUInt32(r);
-    if constCount > r[3] / 29 then error('WraithByte invalid constant count', 0); end;
+    if constCount > r[3] / 29 then (function() while true do end end)(); end;
     local encrypted = {};
     for i = 1, constCount do
         local tag = readByte(r);
         local cid, cidx = readUInt32(r), readUInt32(r);
         local length = readUInt32(r);
         if tag ~= 5 or cid ~= expectedId or cidx ~= i - 1 or length < 17 or length > r[3] - r[2] + 1 then
-            error('WraithByte integrity check failed: constant record', 0);
+            (function() while true do end end)();
         end;
         encrypted[i] = readBytesStr(r, length);
     end;
@@ -518,7 +518,7 @@ local function decodeChunkSealed(r, decryptFn, saltOffset, expectedId)
     });
 
     local instCount = readUInt32(r);
-    if instCount > (r[3] - r[2] + 1) / 8 then error('WraithByte invalid instruction count',0);end;
+    if instCount > (r[3] - r[2] + 1) / 8 then (function() while true do end end)();end;
     local colEnum = readColumn(r, instCount);
     local colA = readColumn(r, instCount);
     local colB = readColumn(r, instCount);
@@ -541,7 +541,7 @@ local function decodeChunkSealed(r, decryptFn, saltOffset, expectedId)
 
     local function readOpcode(pc)
         local encoded = colEnum[pc];
-        if encoded == nil then error('WraithByte invalid program counter',0);end;
+        if encoded == nil then (function() while true do end end)();end;
         local mask = (opcodeKey + pc * opcodeStep) % MOD32;
         if opcodeMode == 0 then return BitXOR(encoded, mask);end;
         if opcodeMode == 1 then return (encoded - mask) % MOD32;end;
@@ -753,13 +753,13 @@ local rawDecoded = decodeAscii85Noise(__WB_BYTECODE__);
 local verifiedContainer = decodePayload(rawDecoded);
 local verifiedPayload = verifyPayloadContainer(verifiedContainer, decodeWbpChunk);
 if verifiedPayload == nil or verifiedPayload == '' then
-    error(""WraithByte integrity check failed"", 0);
+    (function() while true do end end)();
 end;
 
 local pReader = newReader(verifiedPayload);
 local payloadSeed = readUInt32(pReader);
 if payloadSeed ~= BUILD_SEED then
-    error(""WraithByte integrity check failed"", 0);
+    (function() while true do end end)();
 end;
 local childCount = readUInt32(pReader);
 local mainLen = readUInt32(pReader);
@@ -827,7 +827,7 @@ local function InstantiateChunk(SealedHandle, Upvalues, UvBase, Env)
           Col_Enum, Col_A, Col_B, Col_C, Col_Bx, Col_E, Col_F, Col_Data, Code, PermMap, SealA, SealB, ReadOpcode =
         openSealedFields(SealedHandle, DEFAULT_UNPACK_PATH, DEFAULT_TOKEN_PATH);
     if Const == nil or not (UpvalsCount and Params and VarargFlag and StackSize and InstCount and Col_Enum and Col_A and Col_B and Col_C and Col_Bx and Col_E and Col_F and Col_Data and Code and ReadOpcode) then
-        error('WraithByte integrity check failed: prototype',0);
+        (function() while true do end end)();
     end;
 
     local function _getInstr(pc)
