@@ -83,6 +83,12 @@ namespace WraithByte.Obfuscation
         public byte CxReset;
         public uint FnvOffset = 2166136261u;
         public uint FnvPrime = 16777619u;
+        public int[] XsShifts;
+        public uint LcgAMul, LcgAInc;
+        public uint LcgBMul, LcgBInc;
+        public uint StateInitA, StateInitB, StateInitC;
+        public uint FnvSecondary;
+        public uint[] KeyByteDivs;
         public int[] SlotTags;
         public GateFoldRound GateConfig;
 
@@ -138,6 +144,25 @@ namespace WraithByte.Obfuscation
             UnpackPath = new[] { k0, k1u, RandomNumberGenerator.GetInt32(15, 220), RandomNumberGenerator.GetInt32(15, 220) };
             TokenPath = new[] { k0, k1t, RandomNumberGenerator.GetInt32(15, 220) };
 
+            var (xsa, xsb, xsc) = XsLrlTriples[RandomNumberGenerator.GetInt32(XsLrlTriples.Length)];
+            XsShifts = new[] { xsa, xsb, xsc };
+
+            LcgAMul = NextOddU32();
+            LcgAInc = NextU32(nonZero: true);
+            LcgBMul = NextOddU32();
+            LcgBInc = NextU32(nonZero: true);
+
+            StateInitA = NextOddU32();
+            StateInitB = NextOddU32();
+            StateInitC = NextOddU32();
+
+            FnvSecondary = NextU32(nonZero: true);
+
+            uint[] kDivPool = { 16u, 256u, 4096u, 65536u, 1048576u, 16777216u };
+            KeyByteDivs = new uint[8];
+            for (int i = 0; i < 8; i++)
+                KeyByteDivs[i] = kDivPool[RandomNumberGenerator.GetInt32(kDivPool.Length)];
+
             CxInitState = (byte)RandomNumberGenerator.GetInt32(1, 256);
             CxMul = (byte)(RandomNumberGenerator.GetInt32(17, 120) * 2 + 1);
             CxAdd = (byte)RandomNumberGenerator.GetInt32(13, 251);
@@ -180,6 +205,15 @@ namespace WraithByte.Obfuscation
             } while (v == forbidden);
             return v;
         }
+
+        private static readonly (int A, int B, int C)[] XsLrlTriples =
+        {
+            (1,3,10),(1,5,16),(1,5,19),(2,7,9),(3,1,14),(3,13,7),
+            (4,7,19),(5,9,1),(5,13,6),(5,14,1),(5,23,7),(6,1,11),
+            (6,17,9),(7,1,9),(7,13,3),(8,7,23),(8,9,23),(9,5,1),
+            (9,11,19),(10,9,25),(11,15,25),(12,11,13),(13,7,17),
+            (14,1,15),(15,1,29),(17,15,27),(19,7,11),(21,9,29),(23,9,11)
+        };
 
         private static GateFoldRound BuildGateFoldConfig()
         {
