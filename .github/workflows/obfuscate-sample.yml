@@ -26,6 +26,26 @@ jobs:
             -c Release --nologo -r linux-x64 --self-contained false \
             -o /tmp/cli_out
 
+      - name: Install darklua
+        run: |
+          DARKLUA_URL=$(gh api repos/seaofvoices/darklua/releases/latest \
+            --jq '.assets[] | select(.name | test("linux.*x86_64|x86_64.*linux")) | .browser_download_url' \
+            | head -1)
+          if [ -z "$DARKLUA_URL" ]; then
+            DARKLUA_URL=$(gh api repos/seaofvoices/darklua/releases/latest \
+              --jq '.assets[0].browser_download_url')
+          fi
+          curl -fsSL "$DARKLUA_URL" -o /tmp/darklua_bin
+          if file /tmp/darklua_bin | grep -q "gzip\|tar"; then
+            tar -xzf /tmp/darklua_bin -C /tmp/cli_out/ 2>/dev/null || true
+          else
+            cp /tmp/darklua_bin /tmp/cli_out/darklua
+          fi
+          chmod +x /tmp/cli_out/darklua
+          /tmp/cli_out/darklua --version
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       - name: Obfuscate sample
         run: |
           mkdir -p /tmp/workdir
