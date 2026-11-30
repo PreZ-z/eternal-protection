@@ -30,3 +30,5 @@ desktop.ini
 # Local harness transpile output
 api/*.harness.mjs
 .harness-api/
+__pycache__
+*.pyc

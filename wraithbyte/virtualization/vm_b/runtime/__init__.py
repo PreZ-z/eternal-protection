@@ -1,0 +1,404 @@
+from wraithbyte.diversification import VMBDiversificationProfile
+from wraithbyte.serialization import OpaqueRuntimeLayout, encode_encrypted_base85_blob
+from wraithbyte.virtualization.vm_b.bytecode import VMBOp, VMB_OPERAND_ARITY
+
+
+class VMBRuntimeGenerator:
+    @classmethod
+    def generate_luau_runtime(
+        cls,
+        profile: VMBDiversificationProfile,
+        wb1b_blob: bytes,
+        layout: OpaqueRuntimeLayout,
+    ) -> str:
+        b85_payload = encode_encrypted_base85_blob(
+            raw_blob=wb1b_blob,
+            initial_key=layout.b85_init_b,
+            mult_key=layout.b85_mult_b,
+            add_key=layout.b85_add_b,
+            fallback_key=layout.b85_fall_b,
+            feistel_k1=layout.feistel_k1_b,
+            feistel_k2=layout.feistel_k2_b,
+        )
+
+        arity_entries: list[str] = []
+        for code, mnem in sorted(profile.inverse_opcode_map.items()):
+            ar = VMB_OPERAND_ARITY[VMBOp(mnem)]
+            arity_entries.append(f"[{code}] = {ar}")
+        arity_table_str = "{ " + ", ".join(arity_entries) + " }"
+
+        k_op, k_u1, k_u2 = layout.vmb_inst_perm
+        pb = layout.proto_b_keys
+        handlers_chain = cls._build_radix_bucket_dispatch(profile, layout)
+
+        return f"""
+local WB1B_B85 = [=======[{b85_payload}]=======]
+local VMB_PROTOS = {{}}
+local VMB_ARITY = {arity_table_str}
+
+local function vmb_decode_blob(raw_b85)
+    if #raw_b85 == 0 then return end
+    local enc_bytes = _wb_b85_dec(raw_b85)
+    local bytes = _wb_rolling_unmask(enc_bytes, {layout.b85_mult_b}, {layout.b85_add_b}, {layout.b85_fall_b}, {layout.feistel_k1_b}, {layout.feistel_k2_b})
+    if #bytes == 0 then return end
+    local pos = 1
+    local function read_u8()
+        local v = bytes[pos]
+        pos += 1
+        return v
+    end
+    local function read_u32_be()
+        local b0, b1, b2, b3 = bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]
+        pos += 4
+        return b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
+    end
+    local function read_f64_be()
+        local raw = _wb_char(
+            bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3],
+            bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]
+        )
+        pos += 8
+        return _wb_unpack_f(_wb_str_f64_be, raw)
+    end
+    local function read_uleb()
+        local res = 0
+        local mult = 1
+        while true do
+            local b = bytes[pos]
+            pos += 1
+            res += _wb_band(b, 127) * mult
+            if _wb_band(b, 128) == 0 then
+                return res
+            end
+            mult *= 128
+        end
+    end
+
+    local m0, m1, m2, m3 = read_u8(), read_u8(), read_u8(), read_u8()
+    if m0 ~= 87 or m1 ~= 66 or m2 ~= 49 or m3 ~= 66 then
+        return
+    end
+    local ver = read_u8()
+    local stream_iv = read_u32_be()
+    if ver ~= 2 then
+        return
+    end
+    local proto_count = read_uleb()
+
+    for _ = 1, proto_count do
+        local proto_id = read_uleb()
+        local flags = read_u8()
+        local is_vararg = (_wb_band(flags, 1) == 1)
+        local num_params = read_uleb()
+        local num_locals = read_uleb()
+        local max_stack = read_uleb()
+
+        local num_consts = read_uleb()
+        local consts = {{}}
+        for k = 0, num_consts - 1 do
+            local tag = read_u8()
+            if tag == 16 then
+                consts[k] = nil
+            elseif tag == 32 then
+                consts[k] = false
+            elseif tag == 33 then
+                consts[k] = true
+            elseif tag == 48 then
+                consts[k] = read_f64_be()
+            elseif tag == 64 then
+                local slen = read_uleb()
+                local chars = {{}}
+                for si = 0, slen - 1 do
+                    local eb = read_u8()
+                    local db = (eb - {profile.const_add_key} - si * 17) % 256
+                    chars[si + 1] = _wb_char(db)
+                end
+                consts[k] = _wb_concat(chars)
+            else
+                return
+            end
+        end
+
+        local num_upvals = read_uleb()
+        local upvals = {{}}
+        for u = 1, num_upvals do
+            local mode = read_u8()
+            local p_slot = read_uleb()
+            upvals[u] = {{ [{layout.upval_mode_key}] = (mode == 1), [{layout.upval_slot_key}] = p_slot }}
+        end
+
+        local num_cap = read_uleb()
+        local captured = {{}}
+        for c = 1, num_cap do
+            captured[c] = read_uleb()
+        end
+
+        local num_insts = read_uleb()
+        local stream_len = read_uleb()
+        local raw_stream = {{}}
+        local state = _wb_band(_wb_bxor(stream_iv, (proto_id + 11) * 73244475), 255)
+        for si = 0, stream_len - 1 do
+            local enc = read_u8()
+            local k = _wb_band(state + si * 19 + 90, 255)
+            raw_stream[si + 1] = _wb_bxor(enc, k)
+            state = _wb_band(_wb_bxor(enc, k, (si + 1) * 7), 255)
+        end
+        local _tag = read_u32_be()
+
+        local spos = 1
+        local function s_uleb()
+            local res = 0
+            local mult = 1
+            while true do
+                local b = raw_stream[spos]
+                spos += 1
+                res += _wb_band(b, 127) * mult
+                if _wb_band(b, 128) == 0 then
+                    return res
+                end
+                mult *= 128
+            end
+        end
+
+        local insts = {{}}
+        for ii = 1, num_insts do
+            local op = raw_stream[spos]
+            spos += 1
+            local ar = VMB_ARITY[op]
+            if ar == nil then
+                return
+            end
+            local u1, u2 = 0, 0
+            if ar >= 1 then u1 = s_uleb() end
+            if ar >= 2 then u2 = s_uleb() end
+            insts[ii] = {{ [{k_op}] = op, [{k_u1}] = u1, [{k_u2}] = u2 }}
+        end
+
+        VMB_PROTOS[proto_id] = {{
+            [{pb[0]}] = proto_id,
+            [{pb[1]}] = num_params,
+            [{pb[2]}] = is_vararg,
+            [{pb[3]}] = num_locals,
+            [{pb[4]}] = max_stack,
+            [{pb[5]}] = consts,
+            [{pb[6]}] = upvals,
+            [{pb[7]}] = captured,
+            [{pb[8]}] = insts,
+        }}
+    end
+end
+
+local function vmb_execute(proto, upvals, env, Bridge, ...)
+    local S = {{}}
+    local sp = 0
+    local L = {{}}
+    local cells = {{}}
+    local packed_in = _wb_pack(...)
+    local n_in = packed_in.n
+    local n_params = proto[{pb[1]}]
+    for i = 1, n_params do
+        L[i - 1] = packed_in[i]
+    end
+    local varargs = {{ [{layout.tuple_len_key}] = 0 }}
+    if proto[{pb[2]}] and n_in > n_params then
+        local vc = n_in - n_params
+        varargs[{layout.tuple_len_key}] = vc
+        for i = 1, vc do
+            varargs[i] = packed_in[n_params + i]
+        end
+    end
+
+    local insts = proto[{pb[8]}]
+    local consts = proto[{pb[5]}]
+    local ip = 1
+
+    while true do
+        local inst = insts[ip]
+        ip += 1
+        local op = inst[{k_op}]
+{handlers_chain}
+    end
+end
+"""
+
+    @classmethod
+    def _build_radix_bucket_dispatch(cls, profile: VMBDiversificationProfile, layout: OpaqueRuntimeLayout) -> str:
+        radix = max(2, profile.dispatch_radix)
+        buckets: dict[int, list[tuple[int, VMBOp]]] = {r: [] for r in range(radix)}
+        for code, mnem in sorted(profile.inverse_opcode_map.items()):
+            buckets[code % radix].append((code, VMBOp(mnem)))
+
+        non_empty = [r for r in range(radix) if buckets[r]]
+        lines: list[str] = [f"        local b_rem = op % {radix}"]
+        for b_idx, r in enumerate(non_empty):
+            kw = "if" if b_idx == 0 else "elseif"
+            lines.append(f"        {kw} b_rem == {r} then")
+            for c_idx, (code, mnem) in enumerate(buckets[r]):
+                skw = "if" if c_idx == 0 else "elseif"
+                body = cls._handler_body(mnem, layout, indent="                ")
+                lines.append(f"            {skw} op == {code} then\n{body}")
+            lines.append("            end")
+        lines.append("        end")
+        return "\n".join(lines)
+
+    @classmethod
+    def _handler_body(cls, mnem: VMBOp, layout: OpaqueRuntimeLayout, indent: str) -> str:
+        i = indent
+        _, k_u1, k_u2 = layout.vmb_inst_perm
+        uv_k = layout.upval_val_key
+        t_tag = layout.tuple_tag_key
+        t_len = layout.tuple_len_key
+
+        if mnem == VMBOp.B_PUSHK:
+            return f"{i}sp += 1; S[sp] = consts[inst[{k_u1}]]"
+        if mnem == VMBOp.B_PUSHNIL:
+            return f"{i}sp += 1; S[sp] = nil"
+        if mnem == VMBOp.B_PUSHTRUE:
+            return f"{i}sp += 1; S[sp] = true"
+        if mnem == VMBOp.B_PUSHFALSE:
+            return f"{i}sp += 1; S[sp] = false"
+        if mnem == VMBOp.B_POP:
+            return f"{i}S[sp] = nil; sp -= 1"
+        if mnem == VMBOp.B_DUP:
+            return f"{i}sp += 1; S[sp] = S[sp - 1]"
+        if mnem == VMBOp.B_LOADL:
+            return f"{i}sp += 1; S[sp] = L[inst[{k_u1}]]"
+        if mnem == VMBOp.B_STOREL:
+            return f"{i}L[inst[{k_u1}]] = S[sp]; S[sp] = nil; sp -= 1"
+        if mnem == VMBOp.B_BOXCELL:
+            return f"{i}cells[inst[{k_u1}]] = {{ [{uv_k}] = L[inst[{k_u1}]] }}"
+        if mnem == VMBOp.B_LOADCELL:
+            return f"{i}local c = cells[inst[{k_u1}]]\n{i}sp += 1; S[sp] = if c then c[{uv_k}] else L[inst[{k_u1}]]"
+        if mnem == VMBOp.B_STORECELL:
+            return (
+                f"{i}local val = S[sp]; S[sp] = nil; sp -= 1\n"
+                f"{i}local c = cells[inst[{k_u1}]]\n"
+                f"{i}if c then c[{uv_k}] = val else cells[inst[{k_u1}]] = {{ [{uv_k}] = val }} end"
+            )
+        if mnem == VMBOp.B_LOADUP:
+            return f"{i}sp += 1; S[sp] = upvals[inst[{k_u1}] + 1][{uv_k}]"
+        if mnem == VMBOp.B_STOREUP:
+            return f"{i}upvals[inst[{k_u1}] + 1][{uv_k}] = S[sp]; S[sp] = nil; sp -= 1"
+        if mnem == VMBOp.B_LOADENV:
+            return f"{i}sp += 1; S[sp] = env[consts[inst[{k_u1}]]]"
+        if mnem == VMBOp.B_STOREENV:
+            return f"{i}env[consts[inst[{k_u1}]]] = S[sp]; S[sp] = nil; sp -= 1"
+        if mnem == VMBOp.B_NEWTBL:
+            return f"{i}sp += 1; S[sp] = {{}}"
+        if mnem == VMBOp.B_GETTBL:
+            return f"{i}local k = S[sp]; S[sp] = nil; sp -= 1; S[sp] = S[sp][k]"
+        if mnem == VMBOp.B_SETTBL:
+            return (
+                f"{i}local v = S[sp]; local k = S[sp - 1]; local t = S[sp - 2]\n"
+                f"{i}S[sp], S[sp - 1], S[sp - 2] = nil, nil, nil; sp -= 3\n"
+                f"{i}t[k] = v"
+            )
+        if mnem == VMBOp.B_APPARR:
+            return (
+                f"{i}local val = S[sp]; local tbl = S[sp - 1]\n"
+                f"{i}S[sp], S[sp - 1] = nil, nil; sp -= 2\n"
+                f"{i}local s_idx = inst[{k_u1}]\n"
+                f"{i}if inst[{k_u2}] == 1 and _wb_type(val) == _wb_str_tbl and val[{t_tag}] then\n"
+                f"{i}    for ti = 1, val[{t_len}] do tbl[s_idx + ti - 1] = val[ti] end\n"
+                f"{i}else\n"
+                f"{i}    tbl[s_idx] = val\n"
+                f"{i}end"
+            )
+        if mnem == VMBOp.B_ADD:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = S[sp] + b"
+        if mnem == VMBOp.B_SUB:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = S[sp] - b"
+        if mnem == VMBOp.B_MUL:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = S[sp] * b"
+        if mnem == VMBOp.B_DIV:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = S[sp] / b"
+        if mnem == VMBOp.B_IDIV:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = S[sp] // b"
+        if mnem == VMBOp.B_MOD:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = S[sp] % b"
+        if mnem == VMBOp.B_POW:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = S[sp] ^ b"
+        if mnem == VMBOp.B_CONCAT:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = S[sp] .. b"
+        if mnem == VMBOp.B_EQ:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = (S[sp] == b)"
+        if mnem == VMBOp.B_NE:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = (S[sp] ~= b)"
+        if mnem == VMBOp.B_LT:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = (S[sp] < b)"
+        if mnem == VMBOp.B_LE:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = (S[sp] <= b)"
+        if mnem == VMBOp.B_GT:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = (S[sp] > b)"
+        if mnem == VMBOp.B_GE:
+            return f"{i}local b = S[sp]; S[sp] = nil; sp -= 1; S[sp] = (S[sp] >= b)"
+        if mnem == VMBOp.B_NEG:
+            return f"{i}S[sp] = -S[sp]"
+        if mnem == VMBOp.B_NOT:
+            return f"{i}S[sp] = not S[sp]"
+        if mnem == VMBOp.B_LEN:
+            return f"{i}S[sp] = #S[sp]"
+        if mnem == VMBOp.B_JMP:
+            return f"{i}ip = inst[{k_u1}]"
+        if mnem == VMBOp.B_JMPT:
+            return f"{i}local c = S[sp]; S[sp] = nil; sp -= 1; if c then ip = inst[{k_u1}] end"
+        if mnem == VMBOp.B_JMPF:
+            return f"{i}local c = S[sp]; S[sp] = nil; sp -= 1; if not c then ip = inst[{k_u1}] end"
+        if mnem == VMBOp.B_CLOSURE:
+            return f"{i}sp += 1; S[sp] = Bridge[3](inst[{k_u1}], L, cells, upvals)"
+        if mnem == VMBOp.B_CALL:
+            return (
+                f"{i}local nargs = _wb_rshift(inst[{k_u1}], 1)\n"
+                f"{i}local last_mr = (_wb_band(inst[{k_u1}], 1) == 1)\n"
+                f"{i}local res_enc = inst[{k_u2}]\n"
+                f"{i}local base = sp - nargs\n"
+                f"{i}local fn = S[base]\n"
+                f"{i}local args, total_args = Bridge[2](S, base, nargs, last_mr)\n"
+                f"{i}sp = base - 1\n"
+                f"{i}local res = _wb_pack(fn(_wb_unpack(args, 1, total_args)))\n"
+                f"{i}if res_enc == 65535 then\n"
+                f"{i}    res[{t_tag}] = true\n"
+                f"{i}    res[{t_len}] = res.n\n"
+                f"{i}    sp += 1; S[sp] = res\n"
+                f"{i}elseif res_enc > 0 then\n"
+                f"{i}    for ri = 1, res_enc do sp += 1; S[sp] = res[ri] end\n"
+                f"{i}end"
+            )
+        if mnem == VMBOp.B_VARARG:
+            return (
+                f"{i}local res_enc = inst[{k_u1}]\n"
+                f"{i}if res_enc == 65535 then\n"
+                f"{i}    local vn = varargs[{t_len}]\n"
+                f"{i}    local t = {{ [{t_tag}] = true, [{t_len}] = vn }}\n"
+                f"{i}    for vi = 1, vn do t[vi] = varargs[vi] end\n"
+                f"{i}    sp += 1; S[sp] = t\n"
+                f"{i}else\n"
+                f"{i}    for vi = 1, res_enc do sp += 1; S[sp] = varargs[vi] end\n"
+                f"{i}end"
+            )
+        if mnem == VMBOp.B_PREPITER:
+            return (
+                f"{i}local r2 = S[sp]; local r1 = S[sp - 1]; local r0 = S[sp - 2]\n"
+                f"{i}local f, s, c = Bridge[4](r0, r1, r2)\n"
+                f"{i}S[sp - 2], S[sp - 1], S[sp] = f, s, c"
+            )
+        if mnem == VMBOp.B_RET:
+            return (
+                f"{i}local nret_raw = inst[{k_u1}]\n"
+                f"{i}local last_mr = (inst[{k_u2}] == 1)\n"
+                f"{i}local base = sp - nret_raw\n"
+                f"{i}local rvals, total_ret = Bridge[2](S, base, nret_raw, last_mr)\n"
+                f"{i}sp = base\n"
+                f"{i}return _wb_unpack(rvals, 1, total_ret)"
+            )
+        if mnem == VMBOp.B_LOAD2:
+            return f"{i}sp += 2; S[sp - 1] = L[inst[{k_u1}]]; S[sp] = L[inst[{k_u2}]]"
+        if mnem == VMBOp.B_LOADK_STOREL:
+            return f"{i}L[inst[{k_u2}]] = consts[inst[{k_u1}]]"
+        if mnem == VMBOp.B_ADD_STOREL:
+            return f"{i}local b = S[sp]; local a = S[sp - 1]; S[sp], S[sp - 1] = nil, nil; sp -= 2; L[inst[{k_u1}]] = a + b"
+        if mnem == VMBOp.B_SUB_STOREL:
+            return f"{i}local b = S[sp]; local a = S[sp - 1]; S[sp], S[sp - 1] = nil, nil; sp -= 2; L[inst[{k_u1}]] = a - b"
+        if mnem == VMBOp.B_MUL_STOREL:
+            return f"{i}local b = S[sp]; local a = S[sp - 1]; S[sp], S[sp - 1] = nil, nil; sp -= 2; L[inst[{k_u1}]] = a * b"
+        raise ValueError(f"Unhandled VMBOp {mnem}")

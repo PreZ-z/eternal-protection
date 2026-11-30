@@ -1,0 +1,249 @@
+from dataclasses import dataclass
+
+from wraithbyte.compiler.ir import IRModule, WraithIRGenerator, WraithIRValidator
+from wraithbyte.compiler.parser import LuauParser
+from wraithbyte.compiler.renamer import (
+    LuauASTCodegen,
+    RenamerResult,
+    RenamingStyle,
+    ScopeAwareRenamer,
+)
+from wraithbyte.compiler.transforms import (
+    AffineControlFlowFlattener,
+    ContextualDeadCodeWeaver,
+    NumberTheoreticOpaquePredicates,
+    PolymorphicMBARewriter,
+)
+from wraithbyte.compiler.semantic import LuauSemanticAnalyzer
+from wraithbyte.diversification import BuildDiversificationConfig
+from wraithbyte.integrity import ArtifactIntegrityManifest, IntegrityManager
+from wraithbyte.serialization import OpaqueRuntimeLayout
+from wraithbyte.virtualization.assignment import (
+    AssignmentPolicy,
+    ModuleAssignmentPlan,
+    VMAssignmentEngine,
+    VMTarget,
+)
+from wraithbyte.virtualization.bridge import CrossVMBridgeGenerator
+from wraithbyte.virtualization.vm_a.bytecode import (
+    VMAPrototype,
+    VMA_ALL_MNEMONICS,
+    WB1ASerializer,
+)
+from wraithbyte.virtualization.vm_a.compiler import VMACompilerBackend
+from wraithbyte.virtualization.vm_a.runtime import VMARuntimeGenerator
+from wraithbyte.virtualization.vm_b.bytecode import (
+    VMBPrototype,
+    VMB_ALL_MNEMONICS,
+    WB1BSerializer,
+)
+from wraithbyte.virtualization.vm_b.compiler import VMBCompilerBackend
+from wraithbyte.virtualization.vm_b.runtime import VMBRuntimeGenerator
+
+
+@dataclass(frozen=True)
+class WraithCompilationArtifact:
+    luau_code: str
+    wb1a_blob: bytes
+    wb1b_blob: bytes
+    ir_module: IRModule
+    assignment_plan: ModuleAssignmentPlan
+    build_config: BuildDiversificationConfig
+    manifest: ArtifactIntegrityManifest
+    vma_prototypes: tuple[VMAPrototype, ...]
+    vmb_prototypes: tuple[VMBPrototype, ...]
+    source_renamer_result: RenamerResult | None = None
+    runtime_renamer_result: RenamerResult | None = None
+
+
+class WraithByteCompiler:
+    def __init__(
+        self,
+        policy: AssignmentPolicy = AssignmentPolicy.HEURISTIC_DUAL,
+        deterministic: bool = True,
+        seed: int | str | bytes | None = None,
+        explicit_overrides: dict[str | int, VMTarget | str] | None = None,
+        enable_renamer: bool = True,
+        renaming_style: RenamingStyle = RenamingStyle.MANGLED_COMPACT,
+        rename_runtime_vm: bool = True,
+        minify_runtime: bool = True,
+        enable_ast_mba: bool = False,
+        enable_ast_cff: bool = False,
+        enable_ast_predicates: bool = False,
+        enable_ast_dead_code: bool = False,
+        enable_anti_tamper: bool = False,
+    ) -> None:
+        self.policy = policy
+        self.deterministic = deterministic
+        self.seed = seed
+        self.explicit_overrides = explicit_overrides
+        self.enable_renamer = enable_renamer
+        self.renaming_style = renaming_style
+        self.rename_runtime_vm = rename_runtime_vm
+        self.minify_runtime = minify_runtime
+        self.enable_ast_mba = enable_ast_mba
+        self.enable_ast_cff = enable_ast_cff
+        self.enable_ast_predicates = enable_ast_predicates
+        self.enable_ast_dead_code = enable_ast_dead_code
+        self.enable_anti_tamper = enable_anti_tamper
+
+    def compile(self, source_code: str, file_name: str = "<input.luau>") -> WraithCompilationArtifact:
+        raw_program = LuauParser.parse_source(source_code, file_name=file_name)
+
+        build_config = BuildDiversificationConfig.create(
+            deterministic=self.deterministic,
+            seed=self.seed,
+            vma_mnemonics=VMA_ALL_MNEMONICS,
+            vmb_mnemonics=VMB_ALL_MNEMONICS,
+        )
+
+        at_cfg = None
+        if self.enable_anti_tamper:
+            from wraithbyte.security import AntiTamperInjector
+            at_cfg = AntiTamperInjector.derive_config(build_config.master_seed)
+            at_source = AntiTamperInjector.generate_luau_source(at_cfg)
+            source_code = at_source + "\n" + source_code
+            raw_program = LuauParser.parse_source(source_code, file_name=file_name)
+
+        remapped_overrides: dict[str | int, VMTarget | str] | None = (
+            dict(self.explicit_overrides) if self.explicit_overrides else None
+        )
+        source_renamer_res: RenamerResult | None = None
+
+        if self.enable_ast_cff:
+            raw_program = AffineControlFlowFlattener(seed=build_config.master_seed + b"_PRE_CFF").transform_program(raw_program)
+        if self.enable_ast_predicates:
+            raw_program = NumberTheoreticOpaquePredicates(seed=build_config.master_seed + b"_PRE_OPRED").transform_program(raw_program)
+        if self.enable_ast_dead_code:
+            raw_program = ContextualDeadCodeWeaver(seed=build_config.master_seed + b"_PRE_DCODE", decoy_functions=1).transform_program(raw_program)
+        if self.enable_ast_mba:
+            raw_program = PolymorphicMBARewriter(seed=build_config.master_seed + b"_PRE_MBA", depth=2).transform_program(raw_program)
+
+        if self.enable_renamer:
+            renamer = ScopeAwareRenamer(
+                style=self.renaming_style,
+                seed=build_config.master_seed + b"_SRC_RENAMER",
+                enable_slot_reuse=True,
+            )
+            source_renamer_res = renamer.rename_program(raw_program)
+            program = source_renamer_res.renamed_program
+            if remapped_overrides is not None:
+                for entry in source_renamer_res.symbol_map:
+                    if entry.original_name in remapped_overrides:
+                        remapped_overrides[entry.obfuscated_name] = remapped_overrides[entry.original_name]
+        else:
+            program = raw_program
+
+        semantic_result = LuauSemanticAnalyzer().analyze(program)
+        ir_module = WraithIRGenerator(semantic_result).generate()
+        WraithIRValidator().validate(ir_module)
+
+        assignment_engine = VMAssignmentEngine(
+            policy=self.policy,
+            explicit_overrides=remapped_overrides,
+            master_seed=build_config.master_seed,
+        )
+        plan = assignment_engine.assign(ir_module)
+
+        vma_backend = VMACompilerBackend()
+        vmb_backend = VMBCompilerBackend()
+
+        vma_protos: list[VMAPrototype] = []
+        vmb_protos: list[VMBPrototype] = []
+
+        for ir_proto in ir_module.functions:
+            target = plan.target_for(ir_proto.func_id)
+            if target == VMTarget.VM_A:
+                vma_protos.append(vma_backend.compile_prototype(ir_proto))
+            else:
+                vmb_protos.append(vmb_backend.compile_prototype(ir_proto))
+
+        wb1a_blob = WB1ASerializer.serialize(
+            prototypes=vma_protos,
+            opcode_map=build_config.vm_a_profile.opcode_map,
+            layout_id=build_config.vm_a_profile.layout_permutation_id,
+            key_seed_salt=build_config.vm_a_profile.key_seed_salt,
+            const_xor_key=build_config.vm_a_profile.const_xor_key,
+            opcode_aliases=build_config.vm_a_profile.opcode_aliases,
+        )
+
+        wb1b_blob = WB1BSerializer.serialize(
+            prototypes=vmb_protos,
+            opcode_map=build_config.vm_b_profile.opcode_map,
+            stream_iv=build_config.vm_b_profile.stream_iv,
+            const_add_key=build_config.vm_b_profile.const_add_key,
+            opcode_aliases=build_config.vm_b_profile.opcode_aliases,
+        )
+
+        manifest = IntegrityManager.create_and_verify_manifest(
+            source_sha256=ir_module.source_sha256,
+            wb1a_blob=wb1a_blob,
+            wb1b_blob=wb1b_blob,
+            plan=plan,
+            build_config=build_config,
+        )
+
+        opaque_layout = OpaqueRuntimeLayout.from_seed(build_config.master_seed)
+        prelude_luau = CrossVMBridgeGenerator.generate_luau_prelude(opaque_layout)
+        vma_runtime_luau = VMARuntimeGenerator.generate_luau_runtime(
+            profile=build_config.vm_a_profile,
+            wb1a_blob=wb1a_blob,
+            layout=opaque_layout,
+        )
+        vmb_runtime_luau = VMBRuntimeGenerator.generate_luau_runtime(
+            profile=build_config.vm_b_profile,
+            wb1b_blob=wb1b_blob,
+            layout=opaque_layout,
+        )
+        bridge_luau = CrossVMBridgeGenerator.generate_luau_bridge(
+            plan=plan,
+            entry_func_id=ir_module.entry_func_id,
+            layout=opaque_layout,
+            at_cfg=at_cfg,
+        )
+
+        raw_runtime_luau = (
+            "return (function("
+            "_wb_floor, _wb_byte, _wb_char, _wb_unpack_f, _wb_concat, "
+            "_wb_pack, _wb_unpack, _wb_type, _wb_getmt, _wb_setmt, _wb_next, _wb_getfenv, "
+            "_wb_bxor, _wb_band, _wb_bor, _wb_lshift, _wb_rshift, ...)\n"
+            f"{prelude_luau}\n"
+            f"{vma_runtime_luau}\n"
+            f"{vmb_runtime_luau}\n"
+            f"{bridge_luau}\n"
+            "end)("
+            "math.floor, string.byte, string.char, string.unpack, table.concat, "
+            "table.pack, table.unpack, type, getmetatable, setmetatable, next, (getfenv or false), "
+            "bit32.bxor, bit32.band, bit32.bor, bit32.lshift, bit32.rshift, ...)\n"
+        )
+        runtime_renamer_res: RenamerResult | None = None
+
+        if self.rename_runtime_vm:
+            rt_prog = LuauParser.parse_source(raw_runtime_luau, file_name="<wraith_runtime.luau>")
+            rt_renamer = ScopeAwareRenamer(
+                style=self.renaming_style,
+                seed=build_config.master_seed + b"_RT_RENAMER",
+                enable_slot_reuse=True,
+            )
+            runtime_renamer_res = rt_renamer.rename_program(rt_prog)
+            emitted_body = LuauASTCodegen.emit(
+                runtime_renamer_res.renamed_program,
+                minify=self.minify_runtime,
+            )
+            full_luau_output = f"-- this file was protected using WraithByte\n{emitted_body}\n"
+        else:
+            full_luau_output = raw_runtime_luau
+
+        return WraithCompilationArtifact(
+            luau_code=full_luau_output,
+            wb1a_blob=wb1a_blob,
+            wb1b_blob=wb1b_blob,
+            ir_module=ir_module,
+            assignment_plan=plan,
+            build_config=build_config,
+            manifest=manifest,
+            vma_prototypes=tuple(vma_protos),
+            vmb_prototypes=tuple(vmb_protos),
+            source_renamer_result=source_renamer_res,
+            runtime_renamer_result=runtime_renamer_res,
+        )

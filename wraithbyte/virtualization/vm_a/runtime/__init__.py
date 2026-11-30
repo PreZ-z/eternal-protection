@@ -1,0 +1,375 @@
+from wraithbyte.diversification import VMADiversificationProfile
+from wraithbyte.serialization import OpaqueRuntimeLayout, encode_encrypted_base85_blob
+from wraithbyte.virtualization.vm_a.bytecode import LAYOUT_PERMUTATIONS, VMAOp
+
+
+class VMARuntimeGenerator:
+    @classmethod
+    def generate_luau_runtime(
+        cls,
+        profile: VMADiversificationProfile,
+        wb1a_blob: bytes,
+        layout: OpaqueRuntimeLayout,
+    ) -> str:
+        b85_payload = encode_encrypted_base85_blob(
+            raw_blob=wb1a_blob,
+            initial_key=layout.b85_init_a,
+            mult_key=layout.b85_mult_a,
+            add_key=layout.b85_add_a,
+            fallback_key=layout.b85_fall_a,
+            feistel_k1=layout.feistel_k1_a,
+            feistel_k2=layout.feistel_k2_a,
+        )
+
+        p0, p1, p2 = LAYOUT_PERMUTATIONS[profile.layout_permutation_id]
+        k_op, k_a, k_b, k_c = layout.vma_inst_perm
+        slot_keys = [k_a, k_b, k_c]
+        s0, s1, s2 = slot_keys[p0], slot_keys[p1], slot_keys[p2]
+
+        pa = layout.proto_a_keys
+        sorted_ops = sorted((code, VMAOp(mnem)) for code, mnem in profile.inverse_opcode_map.items())
+        dispatch_tree = cls._build_binary_search_dispatch(sorted_ops, layout, indent="            ")
+
+        return f"""
+local WB1A_B85 = [=======[{b85_payload}]=======]
+local VMA_PROTOS = {{}}
+
+local function vma_decode_blob(raw_b85)
+    if #raw_b85 == 0 then return end
+    local enc_bytes = _wb_b85_dec(raw_b85)
+    local bytes = _wb_rolling_unmask(enc_bytes, {layout.b85_mult_a}, {layout.b85_add_a}, {layout.b85_fall_a}, {layout.feistel_k1_a}, {layout.feistel_k2_a})
+    if #bytes == 0 then return end
+    local pos = 1
+    local function read_u8()
+        local v = bytes[pos]
+        pos += 1
+        return v
+    end
+    local function read_u16()
+        local b0, b1 = bytes[pos], bytes[pos + 1]
+        pos += 2
+        return b0 + b1 * 256
+    end
+    local function read_u32()
+        local b0, b1, b2, b3 = bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]
+        pos += 4
+        return b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+    end
+    local function read_f64()
+        local raw = _wb_char(
+            bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3],
+            bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]
+        )
+        pos += 8
+        return _wb_unpack_f(_wb_str_f64_le, raw)
+    end
+
+    local m0, m1, m2, m3 = read_u8(), read_u8(), read_u8(), read_u8()
+    if m0 ~= 87 or m1 ~= 66 or m2 ~= 49 or m3 ~= 65 then
+        return
+    end
+    local ver = read_u8()
+    local layout_id = read_u8()
+    local salt = read_u32()
+    local proto_count = read_u16()
+    if ver ~= 1 or layout_id ~= {profile.layout_permutation_id} then
+        return
+    end
+
+    for _ = 1, proto_count do
+        local proto_id = read_u16()
+        local num_params = read_u8()
+        local is_vararg = (read_u8() == 1)
+        local max_regs = read_u16()
+        local num_upvals = read_u16()
+        local num_captured = read_u16()
+        local num_consts = read_u16()
+
+        local upvals = {{}}
+        for u = 1, num_upvals do
+            local in_stack = (read_u8() == 1)
+            local p_slot = read_u16()
+            upvals[u] = {{ [{layout.upval_mode_key}] = in_stack, [{layout.upval_slot_key}] = p_slot }}
+        end
+
+        local captured = {{}}
+        for c = 1, num_captured do
+            captured[c] = read_u16()
+        end
+
+        local consts = {{}}
+        for k = 0, num_consts - 1 do
+            local tag = read_u8()
+            if tag == 160 then
+                consts[k] = nil
+            elseif tag == 161 then
+                consts[k] = false
+            elseif tag == 162 then
+                consts[k] = true
+            elseif tag == 163 then
+                consts[k] = read_f64()
+            elseif tag == 164 then
+                local slen = read_u32()
+                local chars = {{}}
+                for si = 0, slen - 1 do
+                    local mb = read_u8()
+                    local kb = ({profile.const_xor_key} + si * 13) % 256
+                    chars[si + 1] = _wb_char(_wb_bxor(mb, kb))
+                end
+                consts[k] = _wb_concat(chars)
+            else
+                return
+            end
+        end
+
+        local num_cd = read_u16()
+        local call_descs = {{}}
+        for ci = 0, num_cd - 1 do
+            local flags = read_u8()
+            local res_enc = read_u16()
+            local nargs = read_u16()
+            local aregs = {{}}
+            for ai = 1, nargs do
+                aregs[ai] = read_u16()
+            end
+            call_descs[ci] = {{
+                [{layout.cd_flag_key}] = (_wb_band(flags, 1) == 1),
+                [{layout.cd_res_key}] = if res_enc == 65535 then -1 else res_enc,
+                [{layout.cd_args_key}] = aregs,
+                [{layout.cd_nargs_key}] = nargs,
+            }}
+        end
+
+        local num_insts = read_u32()
+        local insts = {{}}
+        local p_mul1 = _wb_band((proto_id + 1) * 2654435769, 4294967295)
+        local p_mul2 = _wb_band((proto_id + 7) * 3266489909, 4294967295)
+        local salt_shr = _wb_rshift(salt, 1)
+
+        for idx = 0, num_insts - 1 do
+            local enc_lo = read_u32()
+            local enc_hi = read_u32()
+            local m_lo = _wb_bxor(salt, p_mul1, _wb_band((idx + 1) * 2246822507, 4294967295))
+            local m_hi = _wb_bxor(salt_shr, p_mul2, _wb_band((idx + 3) * 668265263, 4294967295))
+            local w_lo = _wb_bxor(enc_lo, m_lo)
+            local w_hi = _wb_bxor(enc_hi, m_hi)
+
+            local op = _wb_band(w_lo, 255)
+            local f0 = _wb_band(_wb_rshift(w_lo, 8), 65535)
+            local f1 = _wb_bor(_wb_rshift(w_lo, 24), _wb_lshift(_wb_band(w_hi, 255), 8))
+            local f2 = _wb_band(_wb_rshift(w_hi, 8), 65535)
+            local chk = _wb_band(_wb_rshift(w_hi, 24), 255)
+            local exp_chk = _wb_band(op * 31 + f0 + f1 * 7 + f2 * 13, 255)
+            if chk ~= exp_chk then
+                return
+            end
+            insts[idx + 1] = {{ [{k_op}] = op, [{s0}] = f0, [{s1}] = f1, [{s2}] = f2 }}
+        end
+
+        local _crc = read_u32()
+        VMA_PROTOS[proto_id] = {{
+            [{pa[0]}] = proto_id,
+            [{pa[1]}] = num_params,
+            [{pa[2]}] = is_vararg,
+            [{pa[3]}] = max_regs,
+            [{pa[4]}] = upvals,
+            [{pa[5]}] = captured,
+            [{pa[6]}] = consts,
+            [{pa[7]}] = call_descs,
+            [{pa[8]}] = insts,
+        }}
+    end
+end
+
+local function vma_execute(proto, upvals, env, Bridge, ...)
+    local R = {{}}
+    local cells = {{}}
+    local packed_in = _wb_pack(...)
+    local n_in = packed_in.n
+    local n_params = proto[{pa[1]}]
+    for i = 1, n_params do
+        R[i - 1] = packed_in[i]
+    end
+    local varargs = {{ [{layout.tuple_len_key}] = 0 }}
+    if proto[{pa[2]}] and n_in > n_params then
+        local vc = n_in - n_params
+        varargs[{layout.tuple_len_key}] = vc
+        for i = 1, vc do
+            varargs[i] = packed_in[n_params + i]
+        end
+    end
+
+    local insts = proto[{pa[8]}]
+    local consts = proto[{pa[6]}]
+    local call_descs = proto[{pa[7]}]
+    local pc = 1
+
+    while true do
+        local inst = insts[pc]
+        pc += 1
+        local op = inst[{k_op}]
+{dispatch_tree}
+    end
+end
+"""
+
+    @classmethod
+    def _build_binary_search_dispatch(
+        cls,
+        ops: list[tuple[int, VMAOp]],
+        layout: OpaqueRuntimeLayout,
+        indent: str,
+    ) -> str:
+        if not ops:
+            return f"{indent}return"
+        if len(ops) == 1:
+            code, mnem = ops[0]
+            body = cls._handler_body(mnem, layout, indent + "    ")
+            return f"{indent}if op == {code} then\n{body}\n{indent}end"
+
+        mid = len(ops) // 2
+        pivot_code = ops[mid][0]
+        left = cls._build_binary_search_dispatch(ops[:mid], layout, indent + "    ")
+        right = cls._build_binary_search_dispatch(ops[mid:], layout, indent + "    ")
+        return f"{indent}if op < {pivot_code} then\n{left}\n{indent}else\n{right}\n{indent}end"
+
+    @classmethod
+    def _handler_body(cls, mnem: VMAOp, layout: OpaqueRuntimeLayout, ind: str) -> str:
+        _, k_a, k_b, k_c = layout.vma_inst_perm
+        uv_k = layout.upval_val_key
+        t_tag = layout.tuple_tag_key
+        t_len = layout.tuple_len_key
+        cd_f = layout.cd_flag_key
+        cd_r = layout.cd_res_key
+        cd_a = layout.cd_args_key
+        cd_n = layout.cd_nargs_key
+
+        if mnem == VMAOp.A_LOADK:
+            return f"{ind}R[inst[{k_a}]] = consts[inst[{k_b}]]"
+        if mnem == VMAOp.A_MOVE:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]]"
+        if mnem == VMAOp.A_BOXCELL:
+            return f"{ind}cells[inst[{k_a}]] = {{ [{uv_k}] = R[inst[{k_a}]] }}"
+        if mnem == VMAOp.A_GETCELL:
+            return f"{ind}local c = cells[inst[{k_b}]]\n{ind}R[inst[{k_a}]] = if c then c[{uv_k}] else R[inst[{k_b}]]"
+        if mnem == VMAOp.A_SETCELL:
+            return f"{ind}local c = cells[inst[{k_a}]]\n{ind}if c then c[{uv_k}] = R[inst[{k_b}]] else cells[inst[{k_a}]] = {{ [{uv_k}] = R[inst[{k_b}]] }} end"
+        if mnem == VMAOp.A_GETUPVAL:
+            return f"{ind}R[inst[{k_a}]] = upvals[inst[{k_b}] + 1][{uv_k}]"
+        if mnem == VMAOp.A_SETUPVAL:
+            return f"{ind}upvals[inst[{k_a}] + 1][{uv_k}] = R[inst[{k_b}]]"
+        if mnem == VMAOp.A_GETENV:
+            return f"{ind}R[inst[{k_a}]] = env[consts[inst[{k_b}]]]"
+        if mnem == VMAOp.A_SETENV:
+            return f"{ind}env[consts[inst[{k_b}]]] = R[inst[{k_a}]]"
+        if mnem == VMAOp.A_NEWTBL:
+            return f"{ind}R[inst[{k_a}]] = {{}}"
+        if mnem == VMAOp.A_GETTBL:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]][R[inst[{k_c}]]]"
+        if mnem == VMAOp.A_SETTBL:
+            return f"{ind}R[inst[{k_a}]][R[inst[{k_b}]]] = R[inst[{k_c}]]"
+        if mnem == VMAOp.A_APPARR:
+            return (
+                f"{ind}local tbl = R[inst[{k_a}]]\n"
+                f"{ind}local val = R[inst[{k_b}]]\n"
+                f"{ind}local s_idx = _wb_rshift(inst[{k_c}], 1)\n"
+                f"{ind}local expand = (_wb_band(inst[{k_c}], 1) == 1)\n"
+                f"{ind}if expand and _wb_type(val) == _wb_str_tbl and val[{t_tag}] then\n"
+                f"{ind}    for ti = 1, val[{t_len}] do tbl[s_idx + ti - 1] = val[ti] end\n"
+                f"{ind}else\n"
+                f"{ind}    tbl[s_idx] = val\n"
+                f"{ind}end"
+            )
+        if mnem == VMAOp.A_ADD:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] + R[inst[{k_c}]]"
+        if mnem == VMAOp.A_SUB:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] - R[inst[{k_c}]]"
+        if mnem == VMAOp.A_MUL:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] * R[inst[{k_c}]]"
+        if mnem == VMAOp.A_DIV:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] / R[inst[{k_c}]]"
+        if mnem == VMAOp.A_IDIV:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] // R[inst[{k_c}]]"
+        if mnem == VMAOp.A_MOD:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] % R[inst[{k_c}]]"
+        if mnem == VMAOp.A_POW:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] ^ R[inst[{k_c}]]"
+        if mnem == VMAOp.A_CONCAT:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] .. R[inst[{k_c}]]"
+        if mnem == VMAOp.A_EQ:
+            return f"{ind}R[inst[{k_a}]] = (R[inst[{k_b}]] == R[inst[{k_c}]])"
+        if mnem == VMAOp.A_NE:
+            return f"{ind}R[inst[{k_a}]] = (R[inst[{k_b}]] ~= R[inst[{k_c}]])"
+        if mnem == VMAOp.A_LT:
+            return f"{ind}R[inst[{k_a}]] = (R[inst[{k_b}]] < R[inst[{k_c}]])"
+        if mnem == VMAOp.A_LE:
+            return f"{ind}R[inst[{k_a}]] = (R[inst[{k_b}]] <= R[inst[{k_c}]])"
+        if mnem == VMAOp.A_GT:
+            return f"{ind}R[inst[{k_a}]] = (R[inst[{k_b}]] > R[inst[{k_c}]])"
+        if mnem == VMAOp.A_GE:
+            return f"{ind}R[inst[{k_a}]] = (R[inst[{k_b}]] >= R[inst[{k_c}]])"
+        if mnem == VMAOp.A_NEG:
+            return f"{ind}R[inst[{k_a}]] = -R[inst[{k_b}]]"
+        if mnem == VMAOp.A_NOT:
+            return f"{ind}R[inst[{k_a}]] = not R[inst[{k_b}]]"
+        if mnem == VMAOp.A_LEN:
+            return f"{ind}R[inst[{k_a}]] = #R[inst[{k_b}]]"
+        if mnem == VMAOp.A_JMP:
+            return f"{ind}pc = inst[{k_b}]"
+        if mnem == VMAOp.A_JMPTRUE:
+            return f"{ind}if R[inst[{k_a}]] then pc = inst[{k_b}] end"
+        if mnem == VMAOp.A_JMPFALSE:
+            return f"{ind}if not R[inst[{k_a}]] then pc = inst[{k_b}] end"
+        if mnem == VMAOp.A_CLOSURE:
+            return f"{ind}R[inst[{k_a}]] = Bridge[3](inst[{k_b}], R, cells, upvals)"
+        if mnem == VMAOp.A_CALL:
+            return (
+                f"{ind}local cd = call_descs[inst[{k_c}]]\n"
+                f"{ind}local fn = R[inst[{k_b}]]\n"
+                f"{ind}local args, nargs = Bridge[1](R, cd[{cd_a}], cd[{cd_n}], cd[{cd_f}])\n"
+                f"{ind}local res = _wb_pack(fn(_wb_unpack(args, 1, nargs)))\n"
+                f"{ind}if cd[{cd_r}] == -1 then\n"
+                f"{ind}    res[{t_tag}] = true\n"
+                f"{ind}    res[{t_len}] = res.n\n"
+                f"{ind}    R[inst[{k_a}]] = res\n"
+                f"{ind}elseif cd[{cd_r}] > 0 then\n"
+                f"{ind}    for ri = 1, cd[{cd_r}] do R[inst[{k_a}] + ri - 1] = res[ri] end\n"
+                f"{ind}end"
+            )
+        if mnem == VMAOp.A_VARARG:
+            return (
+                f"{ind}if inst[{k_b}] == 65535 then\n"
+                f"{ind}    local vn = varargs[{t_len}]\n"
+                f"{ind}    local t = {{ [{t_tag}] = true, [{t_len}] = vn }}\n"
+                f"{ind}    for vi = 1, vn do t[vi] = varargs[vi] end\n"
+                f"{ind}    R[inst[{k_a}]] = t\n"
+                f"{ind}else\n"
+                f"{ind}    for vi = 1, inst[{k_b}] do R[inst[{k_a}] + vi - 1] = varargs[vi] end\n"
+                f"{ind}end"
+            )
+        if mnem == VMAOp.A_PREPITER:
+            return (
+                f"{ind}local cd = call_descs[inst[{k_b}]]\n"
+                f"{ind}local r0 = R[cd[{cd_a}][1]]\n"
+                f"{ind}local r1 = R[cd[{cd_a}][2]]\n"
+                f"{ind}local r2 = R[cd[{cd_a}][3]]\n"
+                f"{ind}local f, s, c = Bridge[4](r0, r1, r2)\n"
+                f"{ind}R[inst[{k_a}]], R[inst[{k_a}] + 1], R[inst[{k_a}] + 2] = f, s, c"
+            )
+        if mnem == VMAOp.A_RET:
+            return (
+                f"{ind}local cd = call_descs[inst[{k_b}]]\n"
+                f"{ind}local rvals, nret = Bridge[1](R, cd[{cd_a}], cd[{cd_n}], inst[{k_c}] == 1)\n"
+                f"{ind}return _wb_unpack(rvals, 1, nret)"
+            )
+        if mnem == VMAOp.A_FMA:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_a}]] * R[inst[{k_b}]] + R[inst[{k_c}]]"
+        if mnem == VMAOp.A_FMS:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_a}]] * R[inst[{k_b}]] - R[inst[{k_c}]]"
+        if mnem == VMAOp.A_GETTBLK:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]][consts[inst[{k_c}]]]"
+        if mnem == VMAOp.A_SETTBLK:
+            return f"{ind}R[inst[{k_a}]][consts[inst[{k_b}]]] = R[inst[{k_c}]]"
+        if mnem == VMAOp.A_NEZERO:
+            return f"{ind}R[inst[{k_a}]] = (R[inst[{k_b}]] ~= 0)"
+        raise ValueError(f"Unhandled VMAOp {mnem}")
