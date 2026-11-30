@@ -717,6 +717,8 @@ namespace WraithByte.Obfuscation.VM
 
                 string BuildFoldRound(int round)
                 {
+                    if (round == 0)
+                        return $@"error(""WB_DBG:w1=""..tostring(w1).."" type=""..type(w1).."" r0=""..tostring(r0).."" typeM=""..type(M).."" M=""..tostring(M), 0); ";
                     var sb = new StringBuilder();
                     for (int j = 0; j < 5; j++)
                     {
