@@ -20,8 +20,10 @@ jobs:
 
       - name: Build CLI
         run: |
-          cd "WraithByte/WraithByte CLI"
-          dotnet publish -c Release --nologo -r linux-x64 --self-contained false \
+          mkdir -p /tmp/buildsrc
+          cd /tmp/buildsrc
+          dotnet publish "$GITHUB_WORKSPACE/WraithByte/WraithByte CLI/WraithByte CLI.csproj" \
+            -c Release --nologo -r linux-x64 --self-contained false \
             -o /tmp/cli_out
 
       - name: Obfuscate sample
