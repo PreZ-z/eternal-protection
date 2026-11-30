@@ -63,9 +63,12 @@ EOF
 
       - name: Obfuscate
         run: |
-          cd /tmp/cli_out
-          ./WraithByte /tmp/sample.lua --dynamic-opcodes -o /tmp/obfuscated.lua 2>&1 || \
-          dotnet WraithByte.dll /tmp/sample.lua --dynamic-opcodes -o /tmp/obfuscated.lua
+          mkdir -p /tmp/workdir
+          cd /tmp/workdir
+          dotnet /tmp/cli_out/WraithByte.dll /tmp/sample.lua --dynamic-opcodes
+          echo "--- obfuscated output ---"
+          cat out.lua
+          cp out.lua /tmp/obfuscated.lua
 
       - name: Upload original
         uses: actions/upload-artifact@v4
