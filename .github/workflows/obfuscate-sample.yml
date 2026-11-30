@@ -37,7 +37,7 @@ jobs:
           curl -fsSL "$DARKLUA_URL" -o /tmp/darklua_archive
           file /tmp/darklua_archive
           mkdir -p /tmp/darklua_extract
-          tar -xzf /tmp/darklua_archive -C /tmp/darklua_extract/
+          unzip -o /tmp/darklua_archive -d /tmp/darklua_extract/
           find /tmp/darklua_extract -name "darklua" -type f | head -1 | xargs -I{} cp {} /tmp/cli_out/darklua
           chmod +x /tmp/cli_out/darklua
           /tmp/cli_out/darklua --version
