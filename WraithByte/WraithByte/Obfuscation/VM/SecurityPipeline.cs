@@ -804,6 +804,7 @@ PersistentStack[253] = SharedCache
 PersistentStack[255] = trap
 PersistentStack[250] = constants_table
 
+error(""WB_DBG_A: before inner do"", 0)
 do
     local codeAndPerm = __WB_GLOBAL_FOR_CODE_AND_PERM__
     local vmInternal = __WB_GLOBAL_FOR_VM_INTERNAL__
@@ -816,6 +817,7 @@ do
     local tamperBad = 0
 
     do
+        error(""WB_DBG_B: inside fold-round-0 do"", 0)
         local b1, b2, b3, b4 = string.byte(tag, 1, 4)
         if type(tag) ~= ""string"" or #tag ~= 8 or not rawequal(tag, tag) then
             b1 = (b1 or 0) + 17
