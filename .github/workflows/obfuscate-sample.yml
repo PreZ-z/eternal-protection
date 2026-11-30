@@ -28,19 +28,17 @@ jobs:
 
       - name: Install darklua
         run: |
+          echo "=== Available darklua assets ==="
+          gh api repos/seaofvoices/darklua/releases/latest --jq '.assets[] | .name'
           DARKLUA_URL=$(gh api repos/seaofvoices/darklua/releases/latest \
-            --jq '.assets[] | select(.name | test("linux.*x86_64|x86_64.*linux")) | .browser_download_url' \
+            --jq '.assets[] | select(.name | test("x86_64.*linux|linux.*x86_64")) | .browser_download_url' \
             | head -1)
-          if [ -z "$DARKLUA_URL" ]; then
-            DARKLUA_URL=$(gh api repos/seaofvoices/darklua/releases/latest \
-              --jq '.assets[0].browser_download_url')
-          fi
-          curl -fsSL "$DARKLUA_URL" -o /tmp/darklua_bin
-          if file /tmp/darklua_bin | grep -q "gzip\|tar"; then
-            tar -xzf /tmp/darklua_bin -C /tmp/cli_out/ 2>/dev/null || true
-          else
-            cp /tmp/darklua_bin /tmp/cli_out/darklua
-          fi
+          echo "Selected URL: $DARKLUA_URL"
+          curl -fsSL "$DARKLUA_URL" -o /tmp/darklua_archive
+          file /tmp/darklua_archive
+          mkdir -p /tmp/darklua_extract
+          tar -xzf /tmp/darklua_archive -C /tmp/darklua_extract/
+          find /tmp/darklua_extract -name "darklua" -type f | head -1 | xargs -I{} cp {} /tmp/cli_out/darklua
           chmod +x /tmp/cli_out/darklua
           /tmp/cli_out/darklua --version
         env:
