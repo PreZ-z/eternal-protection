@@ -10,6 +10,9 @@ Checks (all run inside the VM as encrypted bytecode):
   4. newcclosure peel — getscriptclosure(print/warn/…) must return an executor closure
                         (isexecutorclosure=true); Dex wraps output funcs with non-exec bodies
   5. Roblox typeof    — game/workspace must be Instances (Roblox-specific sanity)
+  6. getupvalue probe — VM closures always have real Lua upvalues (proto/bound/env/bridge);
+                        envloggers mock debug.getupvalue to always return nil — detected by
+                        probing a known VM closure and verifying upvalue 1 is non-nil
 
 Intentionally NOT checked (would fire in legitimate executors):
   - C-function identity of builtins (some executors sandbox pcall/type)
@@ -165,6 +168,20 @@ class AntiTamperInjector:
             "    if __wb_ok_w and __wb_w ~= nil then\n"
             "        local ot2, tn2 = pcall(typeof, __wb_w)\n"
             "        if ot2 and type(tn2) == 'string' and tn2 ~= 'Instance' then __wb_at_die() end\n"
+            "    end\n"
+            "    -- Check 6: debug.getupvalue consistency\n"
+            "    -- Every closure created inside the VM is a real Lua closure wrapping vmb_execute;\n"
+            "    -- its upvalue[1] is proto_b (a table) — never nil in a real executor.\n"
+            "    -- Envloggers mock debug.getupvalue to return nil for all inputs.\n"
+            "    -- Standard Roblox game scripts have no debug.getupvalue → check skipped.\n"
+            "    local __wb_probe_up = function() end\n"
+            "    local __wb_dbg2 = debug\n"
+            "    if type(__wb_dbg2) == 'table' then\n"
+            "        local __wb_gup = rawget(__wb_dbg2, 'getupvalue')\n"
+            "        if type(__wb_gup) == 'function' then\n"
+            "            local __wb_ok_uv, __wb_uv = pcall(__wb_gup, __wb_probe_up, 1)\n"
+            "            if __wb_ok_uv and __wb_uv == nil then __wb_at_die() end\n"
+            "        end\n"
             "    end\n"
             "end\n"
             "__wb_at_run()\n"
