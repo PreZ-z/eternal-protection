@@ -66,6 +66,8 @@ class VMADiversificationProfile:
     inst_imix_lo: int = 0x85EBCA6B
     inst_imix_hi: int = 0x27D4EB2F
     const_stride: int = 13
+    str_iv_lo: int = 7
+    str_iv_hi: int = 13
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,8 @@ class VMBDiversificationProfile:
     stream_step: int = 19
     stream_add: int = 0x5A
     const_stride: int = 17
+    str_iv_lo: int = 11
+    str_iv_hi: int = 17
 
 
 @dataclass(frozen=True)
@@ -152,6 +156,9 @@ class BuildDiversificationConfig:
         a_imix_lo = drbg_a_mix.rand_u32() | 1
         a_imix_hi = drbg_a_mix.rand_u32() | 1
         a_const_stride = drbg_a_mix.rand_range(11, 251) | 1
+        drbg_a_iv = WraithDRBG(master_seed, "VM_A_STR_IV_V1")
+        a_str_iv_lo = drbg_a_iv.rand_range(3, 251) | 1
+        a_str_iv_hi = drbg_a_iv.rand_range(3, 251) | 1
         drbg_a_shuf = WraithDRBG(master_seed, "VM_A_HANDLER_SHUFFLE_V1")
         a_handler_shuffle = tuple(drbg_a_shuf.shuffle(list(vma_mnemonics)))
 
@@ -180,6 +187,9 @@ class BuildDiversificationConfig:
         b_stream_step = drbg_b_mix.rand_range(11, 251) | 1
         b_stream_add = drbg_b_mix.rand_range(1, 253)
         b_const_stride = drbg_b_mix.rand_range(11, 251) | 1
+        drbg_b_iv = WraithDRBG(master_seed, "VM_B_STR_IV_V1")
+        b_str_iv_lo = drbg_b_iv.rand_range(3, 251) | 1
+        b_str_iv_hi = drbg_b_iv.rand_range(3, 251) | 1
         drbg_b_shuf = WraithDRBG(master_seed, "VM_B_HANDLER_SHUFFLE_V1")
         b_handler_shuffle = tuple(drbg_b_shuf.shuffle(list(vmb_mnemonics)))
 
@@ -205,6 +215,8 @@ class BuildDiversificationConfig:
                 inst_imix_lo=a_imix_lo,
                 inst_imix_hi=a_imix_hi,
                 const_stride=a_const_stride,
+                str_iv_lo=a_str_iv_lo,
+                str_iv_hi=a_str_iv_hi,
             ),
             vm_b_profile=VMBDiversificationProfile(
                 opcode_map=b_map,
@@ -219,6 +231,8 @@ class BuildDiversificationConfig:
                 stream_step=b_stream_step,
                 stream_add=b_stream_add,
                 const_stride=b_const_stride,
+                str_iv_lo=b_str_iv_lo,
+                str_iv_hi=b_str_iv_hi,
             ),
             auth_key=auth_key,
         )

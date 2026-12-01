@@ -172,6 +172,8 @@ class WraithByteCompiler:
             inst_pmix_hi=a.inst_pmix_hi,
             inst_imix_lo=a.inst_imix_lo,
             inst_imix_hi=a.inst_imix_hi,
+            str_iv_lo=a.str_iv_lo,
+            str_iv_hi=a.str_iv_hi,
         )
 
         b = build_config.vm_b_profile
@@ -185,6 +187,8 @@ class WraithByteCompiler:
             const_stride=b.const_stride,
             stream_step=b.stream_step,
             stream_add=b.stream_add,
+            str_iv_lo=b.str_iv_lo,
+            str_iv_hi=b.str_iv_hi,
         )
 
         manifest = IntegrityManager.create_and_verify_manifest(
@@ -228,6 +232,15 @@ class WraithByteCompiler:
             "table.pack, table.unpack, type, getmetatable, setmetatable, next, (getfenv or false), "
             "bit32.bxor, bit32.band, bit32.bor, bit32.lshift, bit32.rshift, ...)\n"
         )
+
+        if self.enable_ast_mba or self.enable_ast_predicates:
+            rt_prog_pre = LuauParser.parse_source(raw_runtime_luau, file_name="<wraith_runtime_pre.luau>")
+            if self.enable_ast_predicates:
+                rt_prog_pre = NumberTheoreticOpaquePredicates(seed=build_config.master_seed + b"_RT_OPRED").transform_program(rt_prog_pre)
+            if self.enable_ast_mba:
+                rt_prog_pre = PolymorphicMBARewriter(seed=build_config.master_seed + b"_RT_MBA", depth=2).transform_program(rt_prog_pre)
+            raw_runtime_luau = LuauASTCodegen.emit(rt_prog_pre, minify=False)
+
         runtime_renamer_res: RenamerResult | None = None
 
         if self.rename_runtime_vm:

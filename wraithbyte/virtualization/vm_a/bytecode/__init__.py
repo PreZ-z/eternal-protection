@@ -184,6 +184,8 @@ class WB1ASerializer:
         inst_pmix_hi: int = 0xC2B2AE35,
         inst_imix_lo: int = 0x85EBCA6B,
         inst_imix_hi: int = 0x27D4EB2F,
+        str_iv_lo: int = 7,
+        str_iv_hi: int = 13,
     ) -> bytes:
         mnem_to_hidx: dict[str, int] = {}
         if handler_shuffle:
@@ -235,7 +237,7 @@ class WB1ASerializer:
             for cap_reg in proto.captured_locals:
                 p_buf.append(struct.pack("<H", cap_reg))
 
-            for c in proto.constants:
+            for k_idx, c in enumerate(proto.constants):
                 p_buf.append(struct.pack("<B", c.tag))
                 if c.tag in (VMA_TAG_NIL, VMA_TAG_FALSE, VMA_TAG_TRUE):
                     pass
@@ -243,7 +245,9 @@ class WB1ASerializer:
                     p_buf.append(struct.pack("<d", float(c.value)))
                 elif c.tag == VMA_TAG_STR:
                     raw_s = str(c.value).encode("utf-8")
-                    masked = bytes((b ^ ((const_xor_key + idx * const_stride) & 0xFF)) for idx, b in enumerate(raw_s))
+                    str_iv = (proto.proto_id * str_iv_lo + k_idx * str_iv_hi) & 0xFF
+                    eff_key = (const_xor_key ^ str_iv) & 0xFF
+                    masked = bytes((b ^ ((eff_key + idx * const_stride) & 0xFF)) for idx, b in enumerate(raw_s))
                     p_buf.append(struct.pack("<I", len(masked)))
                     p_buf.append(masked)
                 else:

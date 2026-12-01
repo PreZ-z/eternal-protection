@@ -34,6 +34,8 @@ class VMBBytecodeValidator:
         const_stride: int = 17,
         stream_step: int = 19,
         stream_add: int = 0x5A,
+        str_iv_lo: int = 11,
+        str_iv_hi: int = 17,
     ) -> int:
         if len(blob) < 10:
             raise VMBBytecodeValidationError("WB1B payload truncated before header completion")
@@ -70,6 +72,8 @@ class VMBBytecodeValidator:
                 const_stride=const_stride,
                 stream_step=stream_step,
                 stream_add=stream_add,
+                str_iv_lo=str_iv_lo,
+                str_iv_hi=str_iv_hi,
             )
 
         if offset != len(blob):
@@ -89,6 +93,8 @@ class VMBBytecodeValidator:
         const_stride: int = 17,
         stream_step: int = 19,
         stream_add: int = 0x5A,
+        str_iv_lo: int = 11,
+        str_iv_hi: int = 17,
     ) -> int:
         proto_start = offset
         try:
@@ -120,7 +126,7 @@ class VMBBytecodeValidator:
             raise VMBBytecodeValidationError(f"Constant count {num_consts} exceeds limit")
 
         const_tags: list[int] = []
-        for _ in range(num_consts):
+        for k_idx in range(num_consts):
             if offset >= len(blob):
                 raise VMBBytecodeValidationError("WB1B constant entry truncated")
             tag = blob[offset]
@@ -140,7 +146,8 @@ class VMBBytecodeValidator:
                 if offset + slen > len(blob):
                     raise VMBBytecodeValidationError("WB1B string constant payload truncated")
                 enc_s = blob[offset : offset + slen]
-                dec_s = bytes(((b - const_add_key - idx * const_stride) & 0xFF) for idx, b in enumerate(enc_s))
+                str_iv = (proto_id * str_iv_lo + k_idx * str_iv_hi) & 0xFF
+                dec_s = bytes(((b - const_add_key - idx * const_stride - str_iv) & 0xFF) for idx, b in enumerate(enc_s))
                 try:
                     dec_s.decode("utf-8")
                 except UnicodeDecodeError as exc:

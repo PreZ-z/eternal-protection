@@ -115,9 +115,10 @@ local function vmb_decode_blob(raw_b85)
             elseif tag == 64 then
                 local slen = read_uleb()
                 local chars = {{}}
+                local str_iv = (proto_id * {profile.str_iv_lo} + k * {profile.str_iv_hi}) % 256
                 for si = 0, slen - 1 do
                     local eb = read_u8()
-                    local db = (eb - {profile.const_add_key} - si * {profile.const_stride}) % 256
+                    local db = (eb - {profile.const_add_key} - si * {profile.const_stride} - str_iv) % 256
                     chars[si + 1] = _wb_char(db)
                 end
                 consts[k] = _wb_concat(chars)

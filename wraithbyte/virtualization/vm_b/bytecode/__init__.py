@@ -233,6 +233,8 @@ class WB1BSerializer:
         const_stride: int = 17,
         stream_step: int = 19,
         stream_add: int = 0x5A,
+        str_iv_lo: int = 11,
+        str_iv_hi: int = 17,
     ) -> bytes:
         mnem_to_hidx: dict[str, int] = {}
         if handler_shuffle:
@@ -286,7 +288,7 @@ class WB1BSerializer:
             p_buf.append(encode_uleb128(proto.max_stack_depth))
 
             p_buf.append(encode_uleb128(len(proto.constants)))
-            for c in proto.constants:
+            for k_idx, c in enumerate(proto.constants):
                 p_buf.append(struct.pack(">B", c.tag))
                 if c.tag in (VMB_TAG_NIL, VMB_TAG_BOOL_F, VMB_TAG_BOOL_T):
                     pass
@@ -294,7 +296,8 @@ class WB1BSerializer:
                     p_buf.append(struct.pack(">d", float(c.value)))
                 elif c.tag == VMB_TAG_UTF8:
                     raw_s = str(c.value).encode("utf-8")
-                    enc_s = bytes(((b + const_add_key + idx * const_stride) & 0xFF) for idx, b in enumerate(raw_s))
+                    str_iv = (proto.proto_id * str_iv_lo + k_idx * str_iv_hi) & 0xFF
+                    enc_s = bytes(((b + const_add_key + idx * const_stride + str_iv) & 0xFF) for idx, b in enumerate(raw_s))
                     p_buf.append(encode_uleb128(len(enc_s)))
                     p_buf.append(enc_s)
                 else:

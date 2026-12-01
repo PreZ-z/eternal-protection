@@ -35,6 +35,8 @@ class VMABytecodeValidator:
         inst_pmix_hi: int = 0xC2B2AE35,
         inst_imix_lo: int = 0x85EBCA6B,
         inst_imix_hi: int = 0x27D4EB2F,
+        str_iv_lo: int = 7,
+        str_iv_hi: int = 13,
     ) -> int:
         if len(blob) < 11:
             raise VMABytecodeValidationError("WB1A payload truncated before header completion")
@@ -74,6 +76,8 @@ class VMABytecodeValidator:
                 inst_pmix_hi=inst_pmix_hi,
                 inst_imix_lo=inst_imix_lo,
                 inst_imix_hi=inst_imix_hi,
+                str_iv_lo=str_iv_lo,
+                str_iv_hi=str_iv_hi,
             )
 
         if offset != len(blob):
@@ -96,6 +100,8 @@ class VMABytecodeValidator:
         inst_pmix_hi: int = 0xC2B2AE35,
         inst_imix_lo: int = 0x85EBCA6B,
         inst_imix_hi: int = 0x27D4EB2F,
+        str_iv_lo: int = 7,
+        str_iv_hi: int = 13,
     ) -> int:
         proto_start = offset
         if offset + 12 > len(blob):
@@ -141,7 +147,7 @@ class VMABytecodeValidator:
                 raise VMABytecodeValidationError(f"Captured local register {cap_reg} out of bounds ({max_regs})")
 
         const_tags: list[int] = []
-        for _ in range(num_consts):
+        for k_idx in range(num_consts):
             if offset + 1 > len(blob):
                 raise VMABytecodeValidationError("WB1A constant pool truncated")
             (tag,) = struct.unpack_from("<B", blob, offset)
@@ -161,7 +167,9 @@ class VMABytecodeValidator:
                 if offset + slen > len(blob):
                     raise VMABytecodeValidationError("WB1A string constant payload truncated")
                 masked = blob[offset : offset + slen]
-                unmasked = bytes((b ^ ((const_xor_key + idx * const_stride) & 0xFF)) for idx, b in enumerate(masked))
+                str_iv = (proto_id * str_iv_lo + k_idx * str_iv_hi) & 0xFF
+                eff_key = (const_xor_key ^ str_iv) & 0xFF
+                unmasked = bytes((b ^ ((eff_key + idx * const_stride) & 0xFF)) for idx, b in enumerate(masked))
                 try:
                     unmasked.decode("utf-8")
                 except UnicodeDecodeError as exc:

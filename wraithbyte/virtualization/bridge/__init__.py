@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from wraithbyte.serialization import OpaqueRuntimeLayout
-from wraithbyte.virtualization.assignment import ModuleAssignmentPlan, VMTarget
+from wraithbyte.virtualization.assignment import ModuleAssignmentPlan
 
 if TYPE_CHECKING:
     from wraithbyte.security import AntiTamperConfig
@@ -118,12 +118,6 @@ end
         layout: OpaqueRuntimeLayout,
         at_cfg: "AntiTamperConfig | None" = None,
     ) -> str:
-        route_entries: list[str] = []
-        for fid, decision in sorted(plan.decisions.items()):
-            tag = 1 if decision.target_vm == VMTarget.VM_A else 2
-            route_entries.append(f"[{fid}] = {tag}")
-        route_table = "{ " + ", ".join(route_entries) + " }"
-
         t_tag = layout.tuple_tag_key
         t_len = layout.tuple_len_key
         uv_k = layout.upval_val_key
@@ -158,7 +152,6 @@ end
             watermark_snippet = AntiTamperInjector.generate_prelude_watermark(at_cfg)
 
         return f"""
-local WB_VM_ROUTES = {route_table}
 local H_ENV = (_wb_type(_wb_getfenv) == _wb_str_fn and _wb_getfenv()) or _ENV or _G
 {watermark_snippet}
 
@@ -239,13 +232,9 @@ Bridge[4] = function(r0, r1, r2)
 end
 
 Bridge[3] = function(proto_id, parent_slots, parent_cells, parent_upvals)
-    local vm_tag = WB_VM_ROUTES[proto_id]
-    if vm_tag == 1 then
-        local proto = VMA_PROTOS[proto_id]
-        if not proto then
-            return function() end
-        end
-        local udescs = proto[{pa_upv}]
+    local proto_a = VMA_PROTOS[proto_id]
+    if proto_a then
+        local udescs = proto_a[{pa_upv}]
         local bound = {{}}
         for i = 1, #udescs do
             local d = udescs[i]
@@ -262,41 +251,37 @@ Bridge[3] = function(proto_id, parent_slots, parent_cells, parent_upvals)
             end
         end
         return function(...)
-            return vma_execute(proto, bound, H_ENV, Bridge, ...)
+            return vma_execute(proto_a, bound, H_ENV, Bridge, ...)
         end
-    elseif vm_tag == 2 then
-        local proto = VMB_PROTOS[proto_id]
-        if not proto then
-            return function() end
-        end
-        local udescs = proto[{pb_upv}]
-        local bound = {{}}
-        for i = 1, #udescs do
-            local d = udescs[i]
-            if d[{um_k}] then
-                local ps = d[{us_k}]
-                local c = parent_cells[ps]
-                if not c then
-                    c = {{ [{uv_k}] = parent_slots[ps] }}
-                    parent_cells[ps] = c
-                end
-                bound[i] = c
-            else
-                bound[i] = parent_upvals[d[{us_k}] + 1]
-            end
-        end
-        return function(...)
-            return vmb_execute(proto, bound, H_ENV, Bridge, ...)
-        end
-    else
-        return function() end
     end
+    local proto_b = VMB_PROTOS[proto_id]
+    if proto_b then
+        local udescs = proto_b[{pb_upv}]
+        local bound = {{}}
+        for i = 1, #udescs do
+            local d = udescs[i]
+            if d[{um_k}] then
+                local ps = d[{us_k}]
+                local c = parent_cells[ps]
+                if not c then
+                    c = {{ [{uv_k}] = parent_slots[ps] }}
+                    parent_cells[ps] = c
+                end
+                bound[i] = c
+            else
+                bound[i] = parent_upvals[d[{us_k}] + 1]
+            end
+        end
+        return function(...)
+            return vmb_execute(proto_b, bound, H_ENV, Bridge, ...)
+        end
+    end
+    return function() end
 end
 
 vma_decode_blob(WB1A_B85)
 vmb_decode_blob(WB1B_B85)
 _wb_setmt(VMA_PROTOS, _wb_trap_mt)
 _wb_setmt(VMB_PROTOS, _wb_trap_mt)
-_wb_setmt(WB_VM_ROUTES, _wb_trap_mt)
 {entry_seq}
 """

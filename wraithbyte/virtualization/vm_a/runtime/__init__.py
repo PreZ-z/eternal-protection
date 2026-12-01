@@ -117,9 +117,11 @@ local function vma_decode_blob(raw_b85)
             elseif tag == 164 then
                 local slen = read_u32()
                 local chars = {{}}
+                local str_iv = (proto_id * {profile.str_iv_lo} + k * {profile.str_iv_hi}) % 256
+                local eff_key = _wb_bxor({profile.const_xor_key}, str_iv)
                 for si = 0, slen - 1 do
                     local mb = read_u8()
-                    local kb = ({profile.const_xor_key} + si * {profile.const_stride}) % 256
+                    local kb = (eff_key + si * {profile.const_stride}) % 256
                     chars[si + 1] = _wb_char(_wb_bxor(mb, kb))
                 end
                 consts[k] = _wb_concat(chars)

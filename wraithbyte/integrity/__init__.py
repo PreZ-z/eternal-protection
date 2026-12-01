@@ -79,6 +79,8 @@ class IntegrityManager:
                 inst_pmix_hi=a.inst_pmix_hi,
                 inst_imix_lo=a.inst_imix_lo,
                 inst_imix_hi=a.inst_imix_hi,
+                str_iv_lo=a.str_iv_lo,
+                str_iv_hi=a.str_iv_hi,
             )
         except VMABytecodeValidationError as exc:
             raise ArtifactIntegrityError(f"VM-A structural validation failed: {exc}") from exc
@@ -93,6 +95,8 @@ class IntegrityManager:
                 const_stride=bp.const_stride,
                 stream_step=bp.stream_step,
                 stream_add=bp.stream_add,
+                str_iv_lo=bp.str_iv_lo,
+                str_iv_hi=bp.str_iv_hi,
             )
         except VMBBytecodeValidationError as exc:
             raise ArtifactIntegrityError(f"VM-B structural validation failed: {exc}") from exc
