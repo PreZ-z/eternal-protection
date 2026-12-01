@@ -7,7 +7,9 @@ Checks (all run inside the VM as encrypted bytecode):
                         (print/warn/writefile/rconsoleprint/loadstring) must be C or absent;
                         Lua-wrapped = logger intercepting calls (executors use newcclosure → C)
   3. traceback scan   — stack trace must not contain known logger signatures
-  4. Roblox typeof    — game/workspace must be Instances (Roblox-specific sanity)
+  4. newcclosure peel — getscriptclosure(print/warn/…) must return an executor closure
+                        (isexecutorclosure=true); Dex wraps output funcs with non-exec bodies
+  5. Roblox typeof    — game/workspace must be Instances (Roblox-specific sanity)
 
 Intentionally NOT checked (would fire in legitimate executors):
   - C-function identity of builtins (some executors sandbox pcall/type)
@@ -130,7 +132,30 @@ class AntiTamperInjector:
             "            __wb_at_die()\n"
             "        end\n"
             "    end\n"
-            "    -- Check 4: Roblox typeof sanity (executors still have real game/workspace)\n"
+            "    -- Check 4: newcclosure-wrapped output channels (Dex pattern)\n"
+            "    -- getscriptclosure() peels a newcclosure back to its Lua body.\n"
+            "    -- Executor hooks: body isexecutorclosure=true (legit).\n"
+            "    -- Logger hooks (Dex): body isexecutorclosure=false → kill.\n"
+            "    if __wb_ok_ev and type(__wb_ev) == 'table' then\n"
+            "        local __wb_gsc = rawget(__wb_ev, 'getscriptclosure')\n"
+            "        local __wb_iec = rawget(__wb_ev, 'isexecutorclosure')\n"
+            "        if type(__wb_gsc) == 'function' and type(__wb_iec) == 'function' then\n"
+            "            local __wb_probes = {'print', 'warn', 'writefile', 'rconsoleprint', 'loadstring'}\n"
+            "            for _, name in ipairs(__wb_probes) do\n"
+            "                local fn = rawget(__wb_ev, name)\n"
+            "                if type(fn) == 'function' then\n"
+            "                    local ok1, body = pcall(__wb_gsc, fn)\n"
+            "                    if ok1 and type(body) == 'function' then\n"
+            "                        local ok2, is_exec = pcall(__wb_iec, body)\n"
+            "                        if ok2 and is_exec == false then\n"
+            "                            __wb_at_die()\n"
+            "                        end\n"
+            "                    end\n"
+            "                end\n"
+            "            end\n"
+            "        end\n"
+            "    end\n"
+            "    -- Check 5: Roblox typeof sanity (executors still have real game/workspace)\n"
             "    local __wb_ok_g, __wb_g = pcall(function() return game end)\n"
             "    if __wb_ok_g and __wb_g ~= nil then\n"
             "        local ot, tn = pcall(typeof, __wb_g)\n"
