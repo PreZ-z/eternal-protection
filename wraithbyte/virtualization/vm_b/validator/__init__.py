@@ -31,6 +31,9 @@ class VMBBytecodeValidator:
         inverse_opcode_map: dict[int, str],
         const_add_key: int,
         known_proto_ids: set[int] | None = None,
+        const_stride: int = 17,
+        stream_step: int = 19,
+        stream_add: int = 0x5A,
     ) -> int:
         if len(blob) < 10:
             raise VMBBytecodeValidationError("WB1B payload truncated before header completion")
@@ -43,8 +46,16 @@ class VMBBytecodeValidator:
         if version != WB1BSerializer.VERSION:
             raise VMBBytecodeValidationError(f"Unsupported WB1B schema version {version:#x}")
 
+        offset = 9
+        n_dispatch = blob[offset]
+        offset += 1
+        offset += n_dispatch * 2
+        n_arity = blob[offset]
+        offset += 1
+        offset += n_arity * 2
+
         try:
-            proto_count, offset = decode_uleb128(blob, 9)
+            proto_count, offset = decode_uleb128(blob, offset)
         except ValueError as exc:
             raise VMBBytecodeValidationError(str(exc)) from exc
 
@@ -56,6 +67,9 @@ class VMBBytecodeValidator:
                 inverse_opcode_map=inverse_opcode_map,
                 const_add_key=const_add_key,
                 known_proto_ids=known_proto_ids,
+                const_stride=const_stride,
+                stream_step=stream_step,
+                stream_add=stream_add,
             )
 
         if offset != len(blob):
@@ -72,6 +86,9 @@ class VMBBytecodeValidator:
         inverse_opcode_map: dict[int, str],
         const_add_key: int,
         known_proto_ids: set[int] | None,
+        const_stride: int = 17,
+        stream_step: int = 19,
+        stream_add: int = 0x5A,
     ) -> int:
         proto_start = offset
         try:
@@ -123,7 +140,7 @@ class VMBBytecodeValidator:
                 if offset + slen > len(blob):
                     raise VMBBytecodeValidationError("WB1B string constant payload truncated")
                 enc_s = blob[offset : offset + slen]
-                dec_s = bytes(((b - const_add_key - idx * 17) & 0xFF) for idx, b in enumerate(enc_s))
+                dec_s = bytes(((b - const_add_key - idx * const_stride) & 0xFF) for idx, b in enumerate(enc_s))
                 try:
                     dec_s.decode("utf-8")
                 except UnicodeDecodeError as exc:
@@ -173,7 +190,7 @@ class VMBBytecodeValidator:
             )
         offset += 4
 
-        raw_stream = unmask_vmb_instruction_stream(masked_stream, stream_iv, proto_id)
+        raw_stream = unmask_vmb_instruction_stream(masked_stream, stream_iv, proto_id, stream_step, stream_add)
         s_pos = 0
         decoded_count = 0
 

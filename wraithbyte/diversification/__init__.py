@@ -60,6 +60,12 @@ class VMADiversificationProfile:
     opcode_aliases: dict[str, tuple[int, ...]] = ()
     decoy_opcodes: tuple[int, ...] = ()
     enable_superinstructions: bool = True
+    handler_shuffle: tuple[str, ...] = ()
+    inst_pmix_lo: int = 0x9E3779B9
+    inst_pmix_hi: int = 0xC2B2AE35
+    inst_imix_lo: int = 0x85EBCA6B
+    inst_imix_hi: int = 0x27D4EB2F
+    const_stride: int = 13
 
 
 @dataclass(frozen=True)
@@ -72,6 +78,10 @@ class VMBDiversificationProfile:
     decoy_opcodes: tuple[int, ...] = ()
     enable_superinstructions: bool = True
     dispatch_radix: int = 4
+    handler_shuffle: tuple[str, ...] = ()
+    stream_step: int = 19
+    stream_add: int = 0x5A
+    const_stride: int = 17
 
 
 @dataclass(frozen=True)
@@ -136,6 +146,15 @@ class BuildDiversificationConfig:
         salt_a = drbg_a.rand_u32() | 0x01010101
         const_key_a = drbg_a.rand_range(17, 251)
 
+        drbg_a_mix = WraithDRBG(master_seed, "VM_A_MIXING_V1")
+        a_pmix_lo = drbg_a_mix.rand_u32() | 1
+        a_pmix_hi = drbg_a_mix.rand_u32() | 1
+        a_imix_lo = drbg_a_mix.rand_u32() | 1
+        a_imix_hi = drbg_a_mix.rand_u32() | 1
+        a_const_stride = drbg_a_mix.rand_range(11, 251) | 1
+        drbg_a_shuf = WraithDRBG(master_seed, "VM_A_HANDLER_SHUFFLE_V1")
+        a_handler_shuffle = tuple(drbg_a_shuf.shuffle(list(vma_mnemonics)))
+
         drbg_b = WraithDRBG(master_seed, "VM_B_PROFILE_V1")
         b_pool = drbg_b.sample_unique_u8(len(vmb_mnemonics) * 2 + 12, start=5, end=248)
         b_codes = b_pool[: len(vmb_mnemonics)]
@@ -157,6 +176,13 @@ class BuildDiversificationConfig:
         const_key_b = drbg_b.rand_range(29, 249)
         radix_b = [3, 4, 5, 6][drbg_b.rand_range(0, 4)]
 
+        drbg_b_mix = WraithDRBG(master_seed, "VM_B_MIXING_V1")
+        b_stream_step = drbg_b_mix.rand_range(11, 251) | 1
+        b_stream_add = drbg_b_mix.rand_range(1, 253)
+        b_const_stride = drbg_b_mix.rand_range(11, 251) | 1
+        drbg_b_shuf = WraithDRBG(master_seed, "VM_B_HANDLER_SHUFFLE_V1")
+        b_handler_shuffle = tuple(drbg_b_shuf.shuffle(list(vmb_mnemonics)))
+
         drbg_auth = WraithDRBG(master_seed, "INTEGRITY_AUTH_KEY_V1")
         auth_key = drbg_auth.randbytes(32)
 
@@ -173,6 +199,12 @@ class BuildDiversificationConfig:
                 opcode_aliases=a_aliases,
                 decoy_opcodes=a_decoys,
                 enable_superinstructions=True,
+                handler_shuffle=a_handler_shuffle,
+                inst_pmix_lo=a_pmix_lo,
+                inst_pmix_hi=a_pmix_hi,
+                inst_imix_lo=a_imix_lo,
+                inst_imix_hi=a_imix_hi,
+                const_stride=a_const_stride,
             ),
             vm_b_profile=VMBDiversificationProfile(
                 opcode_map=b_map,
@@ -183,6 +215,10 @@ class BuildDiversificationConfig:
                 decoy_opcodes=b_decoys,
                 enable_superinstructions=True,
                 dispatch_radix=radix_b,
+                handler_shuffle=b_handler_shuffle,
+                stream_step=b_stream_step,
+                stream_add=b_stream_add,
+                const_stride=b_const_stride,
             ),
             auth_key=auth_key,
         )

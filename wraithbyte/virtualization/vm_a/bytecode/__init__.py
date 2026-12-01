@@ -106,9 +106,17 @@ class VMAPrototype:
     instructions: list[VMAInstruction]
 
 
-def vma_word_mask(seed_salt: int, proto_id: int, inst_idx: int) -> tuple[int, int]:
-    lo = ((seed_salt ^ ((proto_id + 1) * 0x9E3779B9) ^ ((inst_idx + 1) * 0x85EBCA6B)) & 0xFFFFFFFF)
-    hi = (((seed_salt >> 1) ^ ((proto_id + 7) * 0xC2B2AE35) ^ ((inst_idx + 3) * 0x27D4EB2F)) & 0xFFFFFFFF)
+def vma_word_mask(
+    seed_salt: int,
+    proto_id: int,
+    inst_idx: int,
+    pmix_lo: int = 0x9E3779B9,
+    pmix_hi: int = 0xC2B2AE35,
+    imix_lo: int = 0x85EBCA6B,
+    imix_hi: int = 0x27D4EB2F,
+) -> tuple[int, int]:
+    lo = ((seed_salt ^ ((proto_id + 1) * pmix_lo) ^ ((inst_idx + 1) * imix_lo)) & 0xFFFFFFFF)
+    hi = (((seed_salt >> 1) ^ ((proto_id + 7) * pmix_hi) ^ ((inst_idx + 3) * imix_hi)) & 0xFFFFFFFF)
     return lo, hi
 
 
@@ -159,7 +167,7 @@ def unpack_vma_instruction_word(
 
 class WB1ASerializer:
     MAGIC = b"WB1A"
-    VERSION = 0x01
+    VERSION = 0x02
 
     @classmethod
     def serialize(
@@ -170,11 +178,44 @@ class WB1ASerializer:
         key_seed_salt: int,
         const_xor_key: int,
         opcode_aliases: dict[str, tuple[int, ...]] | None = None,
+        handler_shuffle: tuple[str, ...] | None = None,
+        const_stride: int = 13,
+        inst_pmix_lo: int = 0x9E3779B9,
+        inst_pmix_hi: int = 0xC2B2AE35,
+        inst_imix_lo: int = 0x85EBCA6B,
+        inst_imix_hi: int = 0x27D4EB2F,
     ) -> bytes:
+        mnem_to_hidx: dict[str, int] = {}
+        if handler_shuffle:
+            mnem_to_hidx = {m: i + 1 for i, m in enumerate(handler_shuffle)}
+        inv_map: dict[int, str] = {v: k for k, v in opcode_map.items()}
+        dispatch_entries: list[tuple[int, int]] = []
+        for code, mnem in sorted(inv_map.items()):
+            h = mnem_to_hidx.get(mnem, 0)
+            if h:
+                dispatch_entries.append((code & 0xFF, h & 0xFF))
+        if opcode_aliases:
+            seen_codes = {c for c, _ in dispatch_entries}
+            for mnem, alias_codes in opcode_aliases.items():
+                h = mnem_to_hidx.get(mnem, 0)
+                if not h:
+                    continue
+                for ac in alias_codes:
+                    if ac not in seen_codes:
+                        dispatch_entries.append((ac & 0xFF, h & 0xFF))
+                        seen_codes.add(ac)
+
+        disp_bytes = struct.pack("<B", len(dispatch_entries))
+        for code, hidx in dispatch_entries:
+            disp_bytes += struct.pack("<BB", code, hidx)
+
         chunks: list[bytes] = [
             cls.MAGIC,
-            struct.pack("<BBIH", cls.VERSION, layout_id, key_seed_salt & 0xFFFFFFFF, len(prototypes)),
+            struct.pack("<BBIB", cls.VERSION, layout_id, key_seed_salt & 0xFFFFFFFF, len(dispatch_entries)),
         ]
+        for code, hidx in dispatch_entries:
+            chunks.append(struct.pack("<BB", code, hidx))
+        chunks.append(struct.pack("<H", len(prototypes)))
         for proto in prototypes:
             p_buf: list[bytes] = []
             p_buf.append(
@@ -202,7 +243,7 @@ class WB1ASerializer:
                     p_buf.append(struct.pack("<d", float(c.value)))
                 elif c.tag == VMA_TAG_STR:
                     raw_s = str(c.value).encode("utf-8")
-                    masked = bytes((b ^ ((const_xor_key + idx * 13) & 0xFF)) for idx, b in enumerate(raw_s))
+                    masked = bytes((b ^ ((const_xor_key + idx * const_stride) & 0xFF)) for idx, b in enumerate(raw_s))
                     p_buf.append(struct.pack("<I", len(masked)))
                     p_buf.append(masked)
                 else:
@@ -223,7 +264,7 @@ class WB1ASerializer:
                     op_num = aliases[(proto.proto_id + idx) % len(aliases)]
                 else:
                     op_num = opcode_map[inst.op.value]
-                m_lo, m_hi = vma_word_mask(key_seed_salt, proto.proto_id, idx)
+                m_lo, m_hi = vma_word_mask(key_seed_salt, proto.proto_id, idx, inst_pmix_lo, inst_pmix_hi, inst_imix_lo, inst_imix_hi)
                 word_bytes = pack_vma_instruction_word(
                     opcode_num=op_num,
                     a=inst.a,

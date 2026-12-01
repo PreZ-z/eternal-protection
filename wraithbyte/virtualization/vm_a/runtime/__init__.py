@@ -27,12 +27,12 @@ class VMARuntimeGenerator:
         s0, s1, s2 = slot_keys[p0], slot_keys[p1], slot_keys[p2]
 
         pa = layout.proto_a_keys
-        sorted_ops = sorted((code, VMAOp(mnem)) for code, mnem in profile.inverse_opcode_map.items())
-        dispatch_tree = cls._build_binary_search_dispatch(sorted_ops, layout, indent="            ")
+        dispatch_chain = cls._build_handler_idx_dispatch(profile.handler_shuffle, layout, indent="            ")
 
         return f"""
 local WB1A_B85 = [=======[{b85_payload}]=======]
 local VMA_PROTOS = {{}}
+local VMA_DISPATCH = {{}}
 
 local function vma_decode_blob(raw_b85)
     if #raw_b85 == 0 then return end
@@ -71,8 +71,14 @@ local function vma_decode_blob(raw_b85)
     local ver = read_u8()
     local layout_id = read_u8()
     local salt = read_u32()
+    local n_dispatch = read_u8()
+    for _ = 1, n_dispatch do
+        local code = read_u8()
+        local hidx = read_u8()
+        VMA_DISPATCH[code] = hidx
+    end
     local proto_count = read_u16()
-    if ver ~= 1 or layout_id ~= {profile.layout_permutation_id} then
+    if ver ~= 2 or layout_id ~= {profile.layout_permutation_id} then
         return
     end
 
@@ -113,7 +119,7 @@ local function vma_decode_blob(raw_b85)
                 local chars = {{}}
                 for si = 0, slen - 1 do
                     local mb = read_u8()
-                    local kb = ({profile.const_xor_key} + si * 13) % 256
+                    local kb = ({profile.const_xor_key} + si * {profile.const_stride}) % 256
                     chars[si + 1] = _wb_char(_wb_bxor(mb, kb))
                 end
                 consts[k] = _wb_concat(chars)
@@ -142,15 +148,15 @@ local function vma_decode_blob(raw_b85)
 
         local num_insts = read_u32()
         local insts = {{}}
-        local p_mul1 = _wb_band((proto_id + 1) * 2654435769, 4294967295)
-        local p_mul2 = _wb_band((proto_id + 7) * 3266489909, 4294967295)
+        local p_mul1 = _wb_band((proto_id + 1) * {profile.inst_pmix_lo}, 4294967295)
+        local p_mul2 = _wb_band((proto_id + 7) * {profile.inst_pmix_hi}, 4294967295)
         local salt_shr = _wb_rshift(salt, 1)
 
         for idx = 0, num_insts - 1 do
             local enc_lo = read_u32()
             local enc_hi = read_u32()
-            local m_lo = _wb_bxor(salt, p_mul1, _wb_band((idx + 1) * 2246822507, 4294967295))
-            local m_hi = _wb_bxor(salt_shr, p_mul2, _wb_band((idx + 3) * 668265263, 4294967295))
+            local m_lo = _wb_bxor(salt, p_mul1, _wb_band((idx + 1) * {profile.inst_imix_lo}, 4294967295))
+            local m_hi = _wb_bxor(salt_shr, p_mul2, _wb_band((idx + 3) * {profile.inst_imix_hi}, 4294967295))
             local w_lo = _wb_bxor(enc_lo, m_lo)
             local w_hi = _wb_bxor(enc_hi, m_hi)
 
@@ -208,30 +214,34 @@ local function vma_execute(proto, upvals, env, Bridge, ...)
         local inst = insts[pc]
         pc += 1
         local op = inst[{k_op}]
-{dispatch_tree}
+        local h_idx = VMA_DISPATCH[op]
+{dispatch_chain}
     end
 end
 """
 
     @classmethod
-    def _build_binary_search_dispatch(
+    def _build_handler_idx_dispatch(
         cls,
-        ops: list[tuple[int, VMAOp]],
+        handler_shuffle: tuple[str, ...],
         layout: OpaqueRuntimeLayout,
         indent: str,
     ) -> str:
-        if not ops:
+        if not handler_shuffle:
             return f"{indent}return"
-        if len(ops) == 1:
-            code, mnem = ops[0]
+        lines: list[str] = []
+        for i, mnem_str in enumerate(handler_shuffle):
+            h_idx = i + 1
+            try:
+                mnem = VMAOp(mnem_str)
+            except ValueError:
+                continue
             body = cls._handler_body(mnem, layout, indent + "    ")
-            return f"{indent}if op == {code} then\n{body}\n{indent}end"
-
-        mid = len(ops) // 2
-        pivot_code = ops[mid][0]
-        left = cls._build_binary_search_dispatch(ops[:mid], layout, indent + "    ")
-        right = cls._build_binary_search_dispatch(ops[mid:], layout, indent + "    ")
-        return f"{indent}if op < {pivot_code} then\n{left}\n{indent}else\n{right}\n{indent}end"
+            kw = "if" if i == 0 else "elseif"
+            lines.append(f"{indent}{kw} h_idx == {h_idx} then\n{body}")
+        if not lines:
+            return f"{indent}return"
+        return "\n".join(lines) + f"\n{indent}end"
 
     @classmethod
     def _handler_body(cls, mnem: VMAOp, layout: OpaqueRuntimeLayout, ind: str) -> str:

@@ -184,22 +184,34 @@ def fnv1a_32(data: bytes, init: int = 0x811C9DC5) -> int:
     return h
 
 
-def mask_vmb_instruction_stream(raw_stream: bytes, stream_iv: int, proto_id: int) -> bytes:
+def mask_vmb_instruction_stream(
+    raw_stream: bytes,
+    stream_iv: int,
+    proto_id: int,
+    stream_step: int = 19,
+    stream_add: int = 0x5A,
+) -> bytes:
     state = (stream_iv ^ ((proto_id + 11) * 0x45D9F3B)) & 0xFF
     out = bytearray(len(raw_stream))
     for i, b in enumerate(raw_stream):
-        k = (state + (i * 19) + 0x5A) & 0xFF
+        k = (state + i * stream_step + stream_add) & 0xFF
         enc = b ^ k
         out[i] = enc
         state = (enc ^ k ^ ((i + 1) * 7)) & 0xFF
     return bytes(out)
 
 
-def unmask_vmb_instruction_stream(enc_stream: bytes, stream_iv: int, proto_id: int) -> bytes:
+def unmask_vmb_instruction_stream(
+    enc_stream: bytes,
+    stream_iv: int,
+    proto_id: int,
+    stream_step: int = 19,
+    stream_add: int = 0x5A,
+) -> bytes:
     state = (stream_iv ^ ((proto_id + 11) * 0x45D9F3B)) & 0xFF
     out = bytearray(len(enc_stream))
     for i, enc in enumerate(enc_stream):
-        k = (state + (i * 19) + 0x5A) & 0xFF
+        k = (state + i * stream_step + stream_add) & 0xFF
         out[i] = enc ^ k
         state = (enc ^ k ^ ((i + 1) * 7)) & 0xFF
     return bytes(out)
@@ -207,7 +219,7 @@ def unmask_vmb_instruction_stream(enc_stream: bytes, stream_iv: int, proto_id: i
 
 class WB1BSerializer:
     MAGIC = b"WB1B"
-    VERSION = 0x02
+    VERSION = 0x03
 
     @classmethod
     def serialize(
@@ -217,12 +229,53 @@ class WB1BSerializer:
         stream_iv: int,
         const_add_key: int,
         opcode_aliases: dict[str, tuple[int, ...]] | None = None,
+        handler_shuffle: tuple[str, ...] | None = None,
+        const_stride: int = 17,
+        stream_step: int = 19,
+        stream_add: int = 0x5A,
     ) -> bytes:
+        mnem_to_hidx: dict[str, int] = {}
+        if handler_shuffle:
+            mnem_to_hidx = {m: i + 1 for i, m in enumerate(handler_shuffle)}
+
+        inv_map: dict[int, str] = {v: k for k, v in opcode_map.items()}
+        dispatch_entries: list[tuple[int, int]] = []
+        for code, mnem in sorted(inv_map.items()):
+            h = mnem_to_hidx.get(mnem, 0)
+            if h:
+                dispatch_entries.append((code & 0xFF, h & 0xFF))
+        if opcode_aliases:
+            seen_codes = {c for c, _ in dispatch_entries}
+            for mnem, alias_codes in opcode_aliases.items():
+                h = mnem_to_hidx.get(mnem, 0)
+                if not h:
+                    continue
+                for ac in alias_codes:
+                    if ac not in seen_codes:
+                        dispatch_entries.append((ac & 0xFF, h & 0xFF))
+                        seen_codes.add(ac)
+
+        arity_entries: list[tuple[int, int]] = []
+        if handler_shuffle:
+            for i, mnem in enumerate(handler_shuffle):
+                try:
+                    op = VMBOp(mnem)
+                    arity_entries.append(((i + 1) & 0xFF, VMB_OPERAND_ARITY[op] & 0xFF))
+                except (KeyError, ValueError):
+                    pass
+
         chunks: list[bytes] = [
             cls.MAGIC,
             struct.pack(">BI", cls.VERSION, stream_iv & 0xFFFFFFFF),
-            encode_uleb128(len(prototypes)),
+            struct.pack(">B", len(dispatch_entries)),
         ]
+        for code, hidx in dispatch_entries:
+            chunks.append(struct.pack(">BB", code, hidx))
+        chunks.append(struct.pack(">B", len(arity_entries)))
+        for hidx, arity in arity_entries:
+            chunks.append(struct.pack(">BB", hidx, arity))
+        chunks.append(encode_uleb128(len(prototypes)))
+
         for proto in prototypes:
             p_buf: list[bytes] = []
             flags = 0x01 if proto.is_vararg else 0x00
@@ -241,7 +294,7 @@ class WB1BSerializer:
                     p_buf.append(struct.pack(">d", float(c.value)))
                 elif c.tag == VMB_TAG_UTF8:
                     raw_s = str(c.value).encode("utf-8")
-                    enc_s = bytes(((b + const_add_key + idx * 17) & 0xFF) for idx, b in enumerate(raw_s))
+                    enc_s = bytes(((b + const_add_key + idx * const_stride) & 0xFF) for idx, b in enumerate(raw_s))
                     p_buf.append(encode_uleb128(len(enc_s)))
                     p_buf.append(enc_s)
                 else:
@@ -271,7 +324,7 @@ class WB1BSerializer:
                     inst_bytes_list.append(encode_uleb128(operand))
 
             raw_inst_stream = b"".join(inst_bytes_list)
-            masked_stream = mask_vmb_instruction_stream(raw_inst_stream, stream_iv, proto.proto_id)
+            masked_stream = mask_vmb_instruction_stream(raw_inst_stream, stream_iv, proto.proto_id, stream_step, stream_add)
 
             p_buf.append(encode_uleb128(len(proto.instructions)))
             p_buf.append(encode_uleb128(len(masked_stream)))

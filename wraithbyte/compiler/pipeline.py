@@ -158,21 +158,33 @@ class WraithByteCompiler:
             else:
                 vmb_protos.append(vmb_backend.compile_prototype(ir_proto))
 
+        a = build_config.vm_a_profile
         wb1a_blob = WB1ASerializer.serialize(
             prototypes=vma_protos,
-            opcode_map=build_config.vm_a_profile.opcode_map,
-            layout_id=build_config.vm_a_profile.layout_permutation_id,
-            key_seed_salt=build_config.vm_a_profile.key_seed_salt,
-            const_xor_key=build_config.vm_a_profile.const_xor_key,
-            opcode_aliases=build_config.vm_a_profile.opcode_aliases,
+            opcode_map=a.opcode_map,
+            layout_id=a.layout_permutation_id,
+            key_seed_salt=a.key_seed_salt,
+            const_xor_key=a.const_xor_key,
+            opcode_aliases=a.opcode_aliases,
+            handler_shuffle=a.handler_shuffle,
+            const_stride=a.const_stride,
+            inst_pmix_lo=a.inst_pmix_lo,
+            inst_pmix_hi=a.inst_pmix_hi,
+            inst_imix_lo=a.inst_imix_lo,
+            inst_imix_hi=a.inst_imix_hi,
         )
 
+        b = build_config.vm_b_profile
         wb1b_blob = WB1BSerializer.serialize(
             prototypes=vmb_protos,
-            opcode_map=build_config.vm_b_profile.opcode_map,
-            stream_iv=build_config.vm_b_profile.stream_iv,
-            const_add_key=build_config.vm_b_profile.const_add_key,
-            opcode_aliases=build_config.vm_b_profile.opcode_aliases,
+            opcode_map=b.opcode_map,
+            stream_iv=b.stream_iv,
+            const_add_key=b.const_add_key,
+            opcode_aliases=b.opcode_aliases,
+            handler_shuffle=b.handler_shuffle,
+            const_stride=b.const_stride,
+            stream_step=b.stream_step,
+            stream_add=b.stream_add,
         )
 
         manifest = IntegrityManager.create_and_verify_manifest(

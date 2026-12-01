@@ -1,6 +1,6 @@
 from wraithbyte.diversification import VMBDiversificationProfile
 from wraithbyte.serialization import OpaqueRuntimeLayout, encode_encrypted_base85_blob
-from wraithbyte.virtualization.vm_b.bytecode import VMBOp, VMB_OPERAND_ARITY
+from wraithbyte.virtualization.vm_b.bytecode import VMBOp
 
 
 class VMBRuntimeGenerator:
@@ -21,20 +21,15 @@ class VMBRuntimeGenerator:
             feistel_k2=layout.feistel_k2_b,
         )
 
-        arity_entries: list[str] = []
-        for code, mnem in sorted(profile.inverse_opcode_map.items()):
-            ar = VMB_OPERAND_ARITY[VMBOp(mnem)]
-            arity_entries.append(f"[{code}] = {ar}")
-        arity_table_str = "{ " + ", ".join(arity_entries) + " }"
-
         k_op, k_u1, k_u2 = layout.vmb_inst_perm
         pb = layout.proto_b_keys
-        handlers_chain = cls._build_radix_bucket_dispatch(profile, layout)
+        handlers_chain = cls._build_handler_idx_dispatch(profile.handler_shuffle, layout)
 
         return f"""
 local WB1B_B85 = [=======[{b85_payload}]=======]
 local VMB_PROTOS = {{}}
-local VMB_ARITY = {arity_table_str}
+local VMB_DISPATCH = {{}}
+local VMB_ARITY = {{}}
 
 local function vmb_decode_blob(raw_b85)
     if #raw_b85 == 0 then return end
@@ -80,8 +75,20 @@ local function vmb_decode_blob(raw_b85)
     end
     local ver = read_u8()
     local stream_iv = read_u32_be()
-    if ver ~= 2 then
+    if ver ~= 3 then
         return
+    end
+    local n_dispatch = read_u8()
+    for _ = 1, n_dispatch do
+        local code = read_u8()
+        local hidx = read_u8()
+        VMB_DISPATCH[code] = hidx
+    end
+    local n_arity = read_u8()
+    for _ = 1, n_arity do
+        local hidx = read_u8()
+        local ar = read_u8()
+        VMB_ARITY[hidx] = ar
     end
     local proto_count = read_uleb()
 
@@ -110,7 +117,7 @@ local function vmb_decode_blob(raw_b85)
                 local chars = {{}}
                 for si = 0, slen - 1 do
                     local eb = read_u8()
-                    local db = (eb - {profile.const_add_key} - si * 17) % 256
+                    local db = (eb - {profile.const_add_key} - si * {profile.const_stride}) % 256
                     chars[si + 1] = _wb_char(db)
                 end
                 consts[k] = _wb_concat(chars)
@@ -139,7 +146,7 @@ local function vmb_decode_blob(raw_b85)
         local state = _wb_band(_wb_bxor(stream_iv, (proto_id + 11) * 73244475), 255)
         for si = 0, stream_len - 1 do
             local enc = read_u8()
-            local k = _wb_band(state + si * 19 + 90, 255)
+            local k = _wb_band(state + si * {profile.stream_step} + {profile.stream_add}, 255)
             raw_stream[si + 1] = _wb_bxor(enc, k)
             state = _wb_band(_wb_bxor(enc, k, (si + 1) * 7), 255)
         end
@@ -164,7 +171,8 @@ local function vmb_decode_blob(raw_b85)
         for ii = 1, num_insts do
             local op = raw_stream[spos]
             spos += 1
-            local ar = VMB_ARITY[op]
+            local h_idx = VMB_DISPATCH[op]
+            local ar = if h_idx then VMB_ARITY[h_idx] else nil
             if ar == nil then
                 return
             end
@@ -216,30 +224,34 @@ local function vmb_execute(proto, upvals, env, Bridge, ...)
         local inst = insts[ip]
         ip += 1
         local op = inst[{k_op}]
+        local h_idx = VMB_DISPATCH[op]
 {handlers_chain}
     end
 end
 """
 
     @classmethod
-    def _build_radix_bucket_dispatch(cls, profile: VMBDiversificationProfile, layout: OpaqueRuntimeLayout) -> str:
-        radix = max(2, profile.dispatch_radix)
-        buckets: dict[int, list[tuple[int, VMBOp]]] = {r: [] for r in range(radix)}
-        for code, mnem in sorted(profile.inverse_opcode_map.items()):
-            buckets[code % radix].append((code, VMBOp(mnem)))
-
-        non_empty = [r for r in range(radix) if buckets[r]]
-        lines: list[str] = [f"        local b_rem = op % {radix}"]
-        for b_idx, r in enumerate(non_empty):
-            kw = "if" if b_idx == 0 else "elseif"
-            lines.append(f"        {kw} b_rem == {r} then")
-            for c_idx, (code, mnem) in enumerate(buckets[r]):
-                skw = "if" if c_idx == 0 else "elseif"
-                body = cls._handler_body(mnem, layout, indent="                ")
-                lines.append(f"            {skw} op == {code} then\n{body}")
-            lines.append("            end")
-        lines.append("        end")
-        return "\n".join(lines)
+    def _build_handler_idx_dispatch(
+        cls,
+        handler_shuffle: tuple[str, ...],
+        layout: OpaqueRuntimeLayout,
+        indent: str = "        ",
+    ) -> str:
+        if not handler_shuffle:
+            return f"{indent}return"
+        lines: list[str] = []
+        for i, mnem_str in enumerate(handler_shuffle):
+            h_idx = i + 1
+            try:
+                mnem = VMBOp(mnem_str)
+            except ValueError:
+                continue
+            body = cls._handler_body(mnem, layout, indent=indent + "    ")
+            kw = "if" if i == 0 else "elseif"
+            lines.append(f"{indent}{kw} h_idx == {h_idx} then\n{body}")
+        if not lines:
+            return f"{indent}return"
+        return "\n".join(lines) + f"\n{indent}end"
 
     @classmethod
     def _handler_body(cls, mnem: VMBOp, layout: OpaqueRuntimeLayout, indent: str) -> str:

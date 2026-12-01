@@ -68,21 +68,31 @@ class IntegrityManager:
         known_protos = set(plan.decisions.keys())
 
         try:
+            a = build_config.vm_a_profile
             vma_count = VMABytecodeValidator().validate_blob(
                 blob=wb1a_blob,
-                inverse_opcode_map=build_config.vm_a_profile.inverse_opcode_map,
-                const_xor_key=build_config.vm_a_profile.const_xor_key,
+                inverse_opcode_map=a.inverse_opcode_map,
+                const_xor_key=a.const_xor_key,
                 known_proto_ids=known_protos,
+                const_stride=a.const_stride,
+                inst_pmix_lo=a.inst_pmix_lo,
+                inst_pmix_hi=a.inst_pmix_hi,
+                inst_imix_lo=a.inst_imix_lo,
+                inst_imix_hi=a.inst_imix_hi,
             )
         except VMABytecodeValidationError as exc:
             raise ArtifactIntegrityError(f"VM-A structural validation failed: {exc}") from exc
 
         try:
+            bp = build_config.vm_b_profile
             vmb_count = VMBBytecodeValidator().validate_blob(
                 blob=wb1b_blob,
-                inverse_opcode_map=build_config.vm_b_profile.inverse_opcode_map,
-                const_add_key=build_config.vm_b_profile.const_add_key,
+                inverse_opcode_map=bp.inverse_opcode_map,
+                const_add_key=bp.const_add_key,
                 known_proto_ids=known_protos,
+                const_stride=bp.const_stride,
+                stream_step=bp.stream_step,
+                stream_add=bp.stream_add,
             )
         except VMBBytecodeValidationError as exc:
             raise ArtifactIntegrityError(f"VM-B structural validation failed: {exc}") from exc
