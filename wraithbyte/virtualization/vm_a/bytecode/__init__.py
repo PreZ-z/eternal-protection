@@ -4,6 +4,8 @@ import struct
 import zlib
 from typing import Any
 
+from wraithbyte.diversification import WraithDRBG
+
 
 class VMAOp(str, Enum):
     A_LOADK = "A_LOADK"
@@ -90,6 +92,7 @@ VMA_TAG_FALSE = 0xA1
 VMA_TAG_TRUE = 0xA2
 VMA_TAG_F64 = 0xA3
 VMA_TAG_STR = 0xA4
+VMA_TAG_STR_IDX = 0xA5
 
 
 @dataclass
@@ -165,9 +168,14 @@ def unpack_vma_instruction_word(
     return opcode_num, out[0], out[1], out[2], chk
 
 
+def _derive_proto_key_a(master_seed: bytes, proto_id: int) -> int:
+    drbg = WraithDRBG(master_seed + struct.pack("<I", proto_id), "PROTO_KEY_A_V1")
+    return drbg.rand_u32() | 0x01010101
+
+
 class WB1ASerializer:
     MAGIC = b"WB1A"
-    VERSION = 0x02
+    VERSION = 0x03
 
     @classmethod
     def serialize(
@@ -177,6 +185,8 @@ class WB1ASerializer:
         layout_id: int,
         key_seed_salt: int,
         const_xor_key: int,
+        master_seed: bytes = b"",
+        header_order_a: int = 0,
         opcode_aliases: dict[str, tuple[int, ...]] | None = None,
         handler_shuffle: tuple[str, ...] | None = None,
         const_stride: int = 13,
@@ -207,49 +217,73 @@ class WB1ASerializer:
                         dispatch_entries.append((ac & 0xFF, h & 0xFF))
                         seen_codes.add(ac)
 
-        disp_bytes = struct.pack("<B", len(dispatch_entries))
-        for code, hidx in dispatch_entries:
-            disp_bytes += struct.pack("<BB", code, hidx)
+        pool: list[str] = []
+        pool_lookup: dict[tuple[int, int], int] = {}
+        for proto in prototypes:
+            for k_idx, c in enumerate(proto.constants):
+                if c.tag == VMA_TAG_STR:
+                    s = str(c.value)
+                    if s not in pool:
+                        pool.append(s)
+                    pool_lookup[(proto.proto_id, k_idx)] = pool.index(s)
 
         chunks: list[bytes] = [
             cls.MAGIC,
-            struct.pack("<BBIB", cls.VERSION, layout_id, key_seed_salt & 0xFFFFFFFF, len(dispatch_entries)),
+            struct.pack("<BBBIB", cls.VERSION, header_order_a & 0xFF, layout_id, key_seed_salt & 0xFFFFFFFF, len(dispatch_entries)),
         ]
         for code, hidx in dispatch_entries:
             chunks.append(struct.pack("<BB", code, hidx))
+
+        pool_chunks: list[bytes] = [struct.pack("<H", len(pool))]
+        for pi, s in enumerate(pool):
+            raw_s = s.encode("utf-8")
+            pool_key = (const_xor_key ^ ((pi * 55 + 19) & 0xFF)) & 0xFF
+            enc_s = bytes(b ^ ((pool_key + j * const_stride) & 0xFF) for j, b in enumerate(raw_s))
+            pool_chunks.append(struct.pack("<I", len(enc_s)))
+            pool_chunks.append(enc_s)
+        chunks.append(b"".join(pool_chunks))
+
         chunks.append(struct.pack("<H", len(prototypes)))
+
         for proto in prototypes:
+            proto_key = _derive_proto_key_a(master_seed, proto.proto_id) if master_seed else (key_seed_salt | 0x01010101)
             p_buf: list[bytes] = []
-            p_buf.append(
-                struct.pack(
-                    "<HBBHHHH",
-                    proto.proto_id,
-                    proto.num_params,
-                    1 if proto.is_vararg else 0,
-                    proto.max_regs,
-                    len(proto.upvalues),
-                    len(proto.captured_locals),
-                    len(proto.constants),
-                )
-            )
+
+            pid = proto.proto_id
+            np_ = proto.num_params
+            va = 1 if proto.is_vararg else 0
+            mr = proto.max_regs
+
+            if header_order_a == 0:
+                p_buf.append(struct.pack("<HBBH", pid, np_, va, mr))
+            elif header_order_a == 1:
+                p_buf.append(struct.pack("<HHBB", mr, pid, va, np_))
+            elif header_order_a == 2:
+                p_buf.append(struct.pack("<BHHB", np_, mr, pid, va))
+            else:
+                p_buf.append(struct.pack("<BBHH", va, np_, mr, pid))
+
+            p_buf.append(struct.pack("<HHH", len(proto.upvalues), len(proto.captured_locals), len(proto.constants)))
+            p_buf.append(struct.pack("<I", proto_key & 0xFFFFFFFF))
+
             for in_stack, parent_slot in proto.upvalues:
                 p_buf.append(struct.pack("<BH", in_stack, parent_slot))
             for cap_reg in proto.captured_locals:
                 p_buf.append(struct.pack("<H", cap_reg))
 
             for k_idx, c in enumerate(proto.constants):
-                p_buf.append(struct.pack("<B", c.tag))
+                p_buf.append(struct.pack("<B", c.tag if c.tag != VMA_TAG_STR else VMA_TAG_STR_IDX))
                 if c.tag in (VMA_TAG_NIL, VMA_TAG_FALSE, VMA_TAG_TRUE):
                     pass
                 elif c.tag == VMA_TAG_F64:
-                    p_buf.append(struct.pack("<d", float(c.value)))
+                    raw_bytes = struct.pack("<d", float(c.value))
+                    f64_iv = (proto.proto_id * str_iv_lo + k_idx * str_iv_hi) & 0xFF
+                    eff_key = (const_xor_key ^ f64_iv) & 0xFF
+                    enc_bytes = bytes(b ^ ((eff_key + j * const_stride) & 0xFF) for j, b in enumerate(raw_bytes))
+                    p_buf.append(enc_bytes)
                 elif c.tag == VMA_TAG_STR:
-                    raw_s = str(c.value).encode("utf-8")
-                    str_iv = (proto.proto_id * str_iv_lo + k_idx * str_iv_hi) & 0xFF
-                    eff_key = (const_xor_key ^ str_iv) & 0xFF
-                    masked = bytes((b ^ ((eff_key + idx * const_stride) & 0xFF)) for idx, b in enumerate(raw_s))
-                    p_buf.append(struct.pack("<I", len(masked)))
-                    p_buf.append(masked)
+                    pi = pool_lookup[(proto.proto_id, k_idx)]
+                    p_buf.append(struct.pack("<H", pi))
                 else:
                     raise ValueError(f"Unknown WB1A constant tag {c.tag:#x}")
 
@@ -268,7 +302,7 @@ class WB1ASerializer:
                     op_num = aliases[(proto.proto_id + idx) % len(aliases)]
                 else:
                     op_num = opcode_map[inst.op.value]
-                m_lo, m_hi = vma_word_mask(key_seed_salt, proto.proto_id, idx, inst_pmix_lo, inst_pmix_hi, inst_imix_lo, inst_imix_hi)
+                m_lo, m_hi = vma_word_mask(proto_key, proto.proto_id, idx, inst_pmix_lo, inst_pmix_hi, inst_imix_lo, inst_imix_hi)
                 word_bytes = pack_vma_instruction_word(
                     opcode_num=op_num,
                     a=inst.a,

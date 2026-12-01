@@ -10,6 +10,7 @@ class VMBRuntimeGenerator:
         profile: VMBDiversificationProfile,
         wb1b_blob: bytes,
         layout: OpaqueRuntimeLayout,
+        blob_hash: int = 0,
     ) -> str:
         b85_payload = encode_encrypted_base85_blob(
             raw_blob=wb1b_blob,
@@ -34,9 +35,32 @@ local VMB_ARITY = {{}}
 local function vmb_decode_blob(raw_b85)
     if #raw_b85 == 0 then return end
     local enc_bytes = _wb_b85_dec(raw_b85)
-    local bytes = _wb_rolling_unmask(enc_bytes, {layout.b85_mult_b}, {layout.b85_add_b}, {layout.b85_fall_b}, {layout.feistel_k1_b}, {layout.feistel_k2_b})
-    if #bytes == 0 then return end
+    local feistel_out = _wb_rolling_unmask(enc_bytes, {layout.b85_mult_b}, {layout.b85_add_b}, {layout.b85_fall_b}, {layout.feistel_k1_b}, {layout.feistel_k2_b})
+    if #feistel_out == 0 then return end
+    local xiv, xmult, xadd = {layout.outer_xor_iv_b}, {layout.outer_xor_mult_b}, {layout.outer_xor_add_b}
+    local xstate = _wb_band(xiv, 255)
+    local n_fo = #feistel_out
+    local bytes = {{}}
+    for xi = 1, n_fo do
+        bytes[xi] = _wb_bxor(feistel_out[xi], xstate)
+        xstate = _wb_band(xstate * xmult + xadd, 255)
+    end
+    local expected_hash = {blob_hash}
+    if expected_hash ~= 0 then
+        local h = 2166136261
+        for hi = 1, n_fo do
+            local b = bytes[hi]
+            local lo = _wb_band(_wb_lshift(h, 5), 4294967295)
+            local hb = _wb_band(_wb_rshift(h, 27), 4294967295)
+            h = _wb_band(_wb_bxor(_wb_bor(lo, hb), b), 4294967295)
+        end
+        if h ~= expected_hash then return end
+    end
     local pos = 1
+    if bytes[pos] ~= 87 or bytes[pos+1] ~= 66 or bytes[pos+2] ~= 77 or bytes[pos+3] ~= 68 then
+        return
+    end
+    pos += 36
     local function read_u8()
         local v = bytes[pos]
         pos += 1
@@ -46,14 +70,6 @@ local function vmb_decode_blob(raw_b85)
         local b0, b1, b2, b3 = bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]
         pos += 4
         return b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
-    end
-    local function read_f64_be()
-        local raw = _wb_char(
-            bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3],
-            bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]
-        )
-        pos += 8
-        return _wb_unpack_f(_wb_str_f64_be, raw)
     end
     local function read_uleb()
         local res = 0
@@ -74,8 +90,9 @@ local function vmb_decode_blob(raw_b85)
         return
     end
     local ver = read_u8()
+    local _hob = read_u8()
     local stream_iv = read_u32_be()
-    if ver ~= 3 then
+    if ver ~= 4 then
         return
     end
     local n_dispatch = read_u8()
@@ -90,15 +107,46 @@ local function vmb_decode_blob(raw_b85)
         local ar = read_u8()
         VMB_ARITY[hidx] = ar
     end
+
+    local pool_count = read_uleb()
+    local pool = {{}}
+    for pi = 0, pool_count - 1 do
+        local slen = read_uleb()
+        local chars = {{}}
+        local pool_key = _wb_band({profile.const_add_key} + pi * 37 + 11, 255)
+        for j = 0, slen - 1 do
+            local eb = read_u8()
+            local db = (eb - pool_key - j * {profile.const_stride}) % 256
+            chars[j + 1] = _wb_char(db)
+        end
+        pool[pi] = _wb_concat(chars)
+    end
+
     local proto_count = read_uleb()
 
     for _ = 1, proto_count do
         local proto_id = read_uleb()
+        local proto_stream_iv = read_u32_be()
         local flags = read_u8()
         local is_vararg = (_wb_band(flags, 1) == 1)
-        local num_params = read_uleb()
-        local num_locals = read_uleb()
-        local max_stack = read_uleb()
+        local num_params, num_locals, max_stack
+        if {layout.header_order_b} == 0 then
+            num_params = read_uleb()
+            num_locals = read_uleb()
+            max_stack = read_uleb()
+        elseif {layout.header_order_b} == 1 then
+            num_locals = read_uleb()
+            max_stack = read_uleb()
+            num_params = read_uleb()
+        elseif {layout.header_order_b} == 2 then
+            max_stack = read_uleb()
+            num_params = read_uleb()
+            num_locals = read_uleb()
+        else
+            num_locals = read_uleb()
+            num_params = read_uleb()
+            max_stack = read_uleb()
+        end
 
         local num_consts = read_uleb()
         local consts = {{}}
@@ -111,17 +159,15 @@ local function vmb_decode_blob(raw_b85)
             elseif tag == 33 then
                 consts[k] = true
             elseif tag == 48 then
-                consts[k] = read_f64_be()
-            elseif tag == 64 then
-                local slen = read_uleb()
-                local chars = {{}}
-                local str_iv = (proto_id * {profile.str_iv_lo} + k * {profile.str_iv_hi}) % 256
-                for si = 0, slen - 1 do
-                    local eb = read_u8()
-                    local db = (eb - {profile.const_add_key} - si * {profile.const_stride} - str_iv) % 256
-                    chars[si + 1] = _wb_char(db)
+                local enc = {{}}
+                local f64_iv = _wb_band(proto_id * {profile.str_iv_lo} + k * {profile.str_iv_hi}, 255)
+                for j = 0, 7 do
+                    enc[j + 1] = read_u8()
                 end
-                consts[k] = _wb_concat(chars)
+                consts[k] = {{false, enc, {profile.const_add_key}, {profile.const_stride}, f64_iv}}
+            elseif tag == 65 then
+                local pi = read_uleb()
+                consts[k] = pool[pi]
             else
                 return
             end
@@ -144,7 +190,7 @@ local function vmb_decode_blob(raw_b85)
         local num_insts = read_uleb()
         local stream_len = read_uleb()
         local raw_stream = {{}}
-        local state = _wb_band(_wb_bxor(stream_iv, (proto_id + 11) * 73244475), 255)
+        local state = _wb_band(_wb_bxor(proto_stream_iv, (proto_id + 11) * 73244475), 255)
         for si = 0, stream_len - 1 do
             local enc = read_u8()
             local k = _wb_band(state + si * {profile.stream_step} + {profile.stream_add}, 255)
@@ -262,8 +308,23 @@ end
         t_tag = layout.tuple_tag_key
         t_len = layout.tuple_len_key
 
+        def _lazy_f64_be(var: str, const_expr: str) -> str:
+            return (
+                f"{i}local {var} = {const_expr}\n"
+                f"{i}if _wb_type({var}) == _wb_str_tbl then\n"
+                f"{i}    local enc, ck, cs, fiv = {var}[1][2], {var}[1][3], {var}[1][4], {var}[1][5]\n"
+                f"{i}    local chars = {{}}\n"
+                f"{i}    for j = 0, 7 do chars[j+1] = _wb_char((enc[j+1] - ck - j*cs - fiv) % 256) end\n"
+                f"{i}    {var} = _wb_unpack_f(_wb_str_f64_be, _wb_concat(chars))\n"
+                f"{i}    consts[inst[{k_u1}]] = {var}\n"
+                f"{i}end"
+            )
+
         if mnem == VMBOp.B_PUSHK:
-            return f"{i}sp += 1; S[sp] = consts[inst[{k_u1}]]"
+            return (
+                _lazy_f64_be("kv", f"consts[inst[{k_u1}]]") + "\n"
+                f"{i}sp += 1; S[sp] = kv"
+            )
         if mnem == VMBOp.B_PUSHNIL:
             return f"{i}sp += 1; S[sp] = nil"
         if mnem == VMBOp.B_PUSHTRUE:
@@ -407,7 +468,10 @@ end
         if mnem == VMBOp.B_LOAD2:
             return f"{i}sp += 2; S[sp - 1] = L[inst[{k_u1}]]; S[sp] = L[inst[{k_u2}]]"
         if mnem == VMBOp.B_LOADK_STOREL:
-            return f"{i}L[inst[{k_u2}]] = consts[inst[{k_u1}]]"
+            return (
+                _lazy_f64_be("kv", f"consts[inst[{k_u1}]]") + "\n"
+                f"{i}L[inst[{k_u2}]] = kv"
+            )
         if mnem == VMBOp.B_ADD_STOREL:
             return f"{i}local b = S[sp]; local a = S[sp - 1]; S[sp], S[sp - 1] = nil, nil; sp -= 2; L[inst[{k_u1}]] = a + b"
         if mnem == VMBOp.B_SUB_STOREL:

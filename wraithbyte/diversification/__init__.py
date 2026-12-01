@@ -96,6 +96,7 @@ class BuildDiversificationConfig:
     vm_a_profile: VMADiversificationProfile
     vm_b_profile: VMBDiversificationProfile
     auth_key: bytes
+    build_metadata_bytes: bytes = b""
 
     @classmethod
     def create(
@@ -196,6 +197,17 @@ class BuildDiversificationConfig:
         drbg_auth = WraithDRBG(master_seed, "INTEGRITY_AUTH_KEY_V1")
         auth_key = drbg_auth.randbytes(32)
 
+        meta_drbg = WraithDRBG(master_seed, "BUILD_METADATA_V1")
+        meta_ts = meta_drbg.rand_u32()
+        meta_fp = meta_drbg.randbytes(4)
+        metadata = (
+            b"WBMD"
+            + uuid.UUID(build_uuid).bytes
+            + struct.pack(">Q", meta_ts)
+            + struct.pack(">I", 0xFF)
+            + meta_fp
+        )
+
         return cls(
             deterministic=deterministic,
             master_seed=master_seed,
@@ -235,4 +247,5 @@ class BuildDiversificationConfig:
                 str_iv_hi=b_str_iv_hi,
             ),
             auth_key=auth_key,
+            build_metadata_bytes=metadata,
         )

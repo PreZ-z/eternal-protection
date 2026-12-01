@@ -1,5 +1,6 @@
 import struct
 
+from wraithbyte.diversification import WraithDRBG
 from wraithbyte.virtualization.vm_b.bytecode import (
     VMBOp,
     VMB_OPERAND_ARITY,
@@ -8,6 +9,7 @@ from wraithbyte.virtualization.vm_b.bytecode import (
     VMB_TAG_F64_BE,
     VMB_TAG_NIL,
     VMB_TAG_UTF8,
+    VMB_TAG_UTF8_IDX,
     WB1BSerializer,
     decode_uleb128,
     fnv1a_32,
@@ -17,6 +19,11 @@ from wraithbyte.virtualization.vm_b.bytecode import (
 
 class VMBBytecodeValidationError(Exception):
     pass
+
+
+def _derive_proto_stream_iv(master_seed: bytes, proto_id: int) -> int:
+    drbg = WraithDRBG(master_seed + struct.pack("<I", proto_id), "PROTO_KEY_B_V1")
+    return drbg.rand_u32()
 
 
 class VMBBytecodeValidator:
@@ -30,6 +37,8 @@ class VMBBytecodeValidator:
         blob: bytes,
         inverse_opcode_map: dict[int, str],
         const_add_key: int,
+        master_seed: bytes = b"",
+        header_order_b: int = 0,
         known_proto_ids: set[int] | None = None,
         const_stride: int = 17,
         stream_step: int = 19,
@@ -37,24 +46,41 @@ class VMBBytecodeValidator:
         str_iv_lo: int = 11,
         str_iv_hi: int = 17,
     ) -> int:
-        if len(blob) < 10:
+        if len(blob) < 11:
             raise VMBBytecodeValidationError("WB1B payload truncated before header completion")
 
         magic = blob[:4]
         if magic != WB1BSerializer.MAGIC:
             raise VMBBytecodeValidationError(f"Invalid WB1B magic header: {magic!r}")
 
-        version, stream_iv = struct.unpack_from(">BI", blob, 4)
+        version = blob[4]
+        _hob = blob[5]
+        (stream_iv,) = struct.unpack_from(">I", blob, 6)
+
         if version != WB1BSerializer.VERSION:
             raise VMBBytecodeValidationError(f"Unsupported WB1B schema version {version:#x}")
 
-        offset = 9
+        offset = 10
         n_dispatch = blob[offset]
         offset += 1
         offset += n_dispatch * 2
         n_arity = blob[offset]
         offset += 1
         offset += n_arity * 2
+
+        try:
+            pool_count, offset = decode_uleb128(blob, offset)
+        except ValueError as exc:
+            raise VMBBytecodeValidationError(str(exc)) from exc
+
+        for _ in range(pool_count):
+            try:
+                slen, offset = decode_uleb128(blob, offset)
+            except ValueError as exc:
+                raise VMBBytecodeValidationError(str(exc)) from exc
+            if offset + slen > len(blob):
+                raise VMBBytecodeValidationError("WB1B pool entry data truncated")
+            offset += slen
 
         try:
             proto_count, offset = decode_uleb128(blob, offset)
@@ -66,6 +92,9 @@ class VMBBytecodeValidator:
                 blob=blob,
                 offset=offset,
                 stream_iv=stream_iv,
+                master_seed=master_seed,
+                header_order_b=header_order_b,
+                pool_count=pool_count,
                 inverse_opcode_map=inverse_opcode_map,
                 const_add_key=const_add_key,
                 known_proto_ids=known_proto_ids,
@@ -87,6 +116,9 @@ class VMBBytecodeValidator:
         blob: bytes,
         offset: int,
         stream_iv: int,
+        master_seed: bytes,
+        header_order_b: int,
+        pool_count: int,
         inverse_opcode_map: dict[int, str],
         const_add_key: int,
         known_proto_ids: set[int] | None,
@@ -99,13 +131,30 @@ class VMBBytecodeValidator:
         proto_start = offset
         try:
             proto_id, offset = decode_uleb128(blob, offset)
+            if offset + 4 > len(blob):
+                raise ValueError("Truncated proto_stream_iv")
+            (proto_stream_iv,) = struct.unpack_from(">I", blob, offset)
+            offset += 4
             if offset >= len(blob):
                 raise ValueError("Truncated flags byte")
             flags = blob[offset]
             offset += 1
-            num_params, offset = decode_uleb128(blob, offset)
-            num_locals, offset = decode_uleb128(blob, offset)
-            max_stack, offset = decode_uleb128(blob, offset)
+            if header_order_b == 0:
+                num_params, offset = decode_uleb128(blob, offset)
+                num_locals, offset = decode_uleb128(blob, offset)
+                max_stack, offset = decode_uleb128(blob, offset)
+            elif header_order_b == 1:
+                num_locals, offset = decode_uleb128(blob, offset)
+                max_stack, offset = decode_uleb128(blob, offset)
+                num_params, offset = decode_uleb128(blob, offset)
+            elif header_order_b == 2:
+                max_stack, offset = decode_uleb128(blob, offset)
+                num_params, offset = decode_uleb128(blob, offset)
+                num_locals, offset = decode_uleb128(blob, offset)
+            else:
+                num_locals, offset = decode_uleb128(blob, offset)
+                num_params, offset = decode_uleb128(blob, offset)
+                max_stack, offset = decode_uleb128(blob, offset)
             num_consts, offset = decode_uleb128(blob, offset)
         except ValueError as exc:
             raise VMBBytecodeValidationError(f"WB1B prototype header malformed: {exc}") from exc
@@ -126,7 +175,7 @@ class VMBBytecodeValidator:
             raise VMBBytecodeValidationError(f"Constant count {num_consts} exceeds limit")
 
         const_tags: list[int] = []
-        for k_idx in range(num_consts):
+        for _k_idx in range(num_consts):
             if offset >= len(blob):
                 raise VMBBytecodeValidationError("WB1B constant entry truncated")
             tag = blob[offset]
@@ -138,6 +187,13 @@ class VMBBytecodeValidator:
                 if offset + 8 > len(blob):
                     raise VMBBytecodeValidationError("WB1B float64 constant truncated")
                 offset += 8
+            elif tag == VMB_TAG_UTF8_IDX:
+                try:
+                    pi, offset = decode_uleb128(blob, offset)
+                except ValueError as exc:
+                    raise VMBBytecodeValidationError(str(exc)) from exc
+                if pi >= pool_count:
+                    raise VMBBytecodeValidationError(f"Pool index {pi} out of range ({pool_count})")
             elif tag == VMB_TAG_UTF8:
                 try:
                     slen, offset = decode_uleb128(blob, offset)
@@ -145,13 +201,6 @@ class VMBBytecodeValidator:
                     raise VMBBytecodeValidationError(str(exc)) from exc
                 if offset + slen > len(blob):
                     raise VMBBytecodeValidationError("WB1B string constant payload truncated")
-                enc_s = blob[offset : offset + slen]
-                str_iv = (proto_id * str_iv_lo + k_idx * str_iv_hi) & 0xFF
-                dec_s = bytes(((b - const_add_key - idx * const_stride - str_iv) & 0xFF) for idx, b in enumerate(enc_s))
-                try:
-                    dec_s.decode("utf-8")
-                except UnicodeDecodeError as exc:
-                    raise VMBBytecodeValidationError("WB1B string constant invalid UTF-8") from exc
                 offset += slen
             else:
                 raise VMBBytecodeValidationError(f"Invalid WB1B constant tag {tag:#x}")
@@ -197,7 +246,8 @@ class VMBBytecodeValidator:
             )
         offset += 4
 
-        raw_stream = unmask_vmb_instruction_stream(masked_stream, stream_iv, proto_id, stream_step, stream_add)
+        effective_iv = _derive_proto_stream_iv(master_seed, proto_id) if master_seed else proto_stream_iv
+        raw_stream = unmask_vmb_instruction_stream(masked_stream, effective_iv, proto_id, stream_step, stream_add)
         s_pos = 0
         decoded_count = 0
 
@@ -265,7 +315,7 @@ class VMBBytecodeValidator:
                 raise VMBBytecodeValidationError(f"Local slot {operands[0]} out of bounds ({num_locals}) in {mnem.value}")
         elif mnem == VMBOp.B_LOAD2:
             if not (0 <= operands[0] < num_locals) or not (0 <= operands[1] < num_locals):
-                raise VMBBytecodeValidationError(f"Local slot out of bounds in B_LOAD2")
+                raise VMBBytecodeValidationError("Local slot out of bounds in B_LOAD2")
         elif mnem == VMBOp.B_LOADK_STOREL:
             if not (0 <= operands[0] < num_consts):
                 raise VMBBytecodeValidationError(f"Constant index {operands[0]} out of bounds in B_LOADK_STOREL")
@@ -276,12 +326,11 @@ class VMBBytecodeValidator:
                 raise VMBBytecodeValidationError(f"Upvalue index {operands[0]} out of bounds ({num_upvals}) in {mnem.value}")
         elif mnem in (VMBOp.B_LOADENV, VMBOp.B_STOREENV):
             k = operands[0]
-            if not (0 <= k < num_consts) or const_tags[k] != VMB_TAG_UTF8:
-                raise VMBBytecodeValidationError(f"{mnem.value} requires valid UTF8 constant index (got {k})")
+            if not (0 <= k < num_consts) or const_tags[k] not in (VMB_TAG_UTF8, VMB_TAG_UTF8_IDX):
+                raise VMBBytecodeValidationError(f"{mnem.value} requires STRING constant index (got {k})")
         elif mnem in (VMBOp.B_JMP, VMBOp.B_JMPT, VMBOp.B_JMPF):
-            target = operands[0]
-            if not (1 <= target <= num_insts):
-                raise VMBBytecodeValidationError(f"Jump target {target} out of bounds (1..{num_insts}) in {mnem.value}")
+            if not (1 <= operands[0] <= num_insts):
+                raise VMBBytecodeValidationError(f"Branch target {operands[0]} out of bounds in {mnem.value}")
         elif mnem == VMBOp.B_CLOSURE:
             if known_proto_ids is not None and operands[0] not in known_proto_ids:
                 raise VMBBytecodeValidationError(f"B_CLOSURE references unknown prototype {operands[0]}")

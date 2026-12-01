@@ -67,12 +67,17 @@ class IntegrityManager:
     ) -> ArtifactIntegrityManifest:
         known_protos = set(plan.decisions.keys())
 
+        from wraithbyte.serialization import OpaqueRuntimeLayout
+        layout = OpaqueRuntimeLayout.from_seed(build_config.master_seed)
+
         try:
             a = build_config.vm_a_profile
             vma_count = VMABytecodeValidator().validate_blob(
                 blob=wb1a_blob,
                 inverse_opcode_map=a.inverse_opcode_map,
                 const_xor_key=a.const_xor_key,
+                master_seed=build_config.master_seed,
+                header_order_a=layout.header_order_a,
                 known_proto_ids=known_protos,
                 const_stride=a.const_stride,
                 inst_pmix_lo=a.inst_pmix_lo,
@@ -91,6 +96,8 @@ class IntegrityManager:
                 blob=wb1b_blob,
                 inverse_opcode_map=bp.inverse_opcode_map,
                 const_add_key=bp.const_add_key,
+                master_seed=build_config.master_seed,
+                header_order_b=layout.header_order_b,
                 known_proto_ids=known_protos,
                 const_stride=bp.const_stride,
                 stream_step=bp.stream_step,

@@ -17,7 +17,7 @@ from wraithbyte.compiler.transforms import (
 from wraithbyte.compiler.semantic import LuauSemanticAnalyzer
 from wraithbyte.diversification import BuildDiversificationConfig
 from wraithbyte.integrity import ArtifactIntegrityManifest, IntegrityManager
-from wraithbyte.serialization import OpaqueRuntimeLayout
+from wraithbyte.serialization import OpaqueRuntimeLayout, apply_outer_xor, compute_blob_hash
 from wraithbyte.virtualization.assignment import (
     AssignmentPolicy,
     ModuleAssignmentPlan,
@@ -164,6 +164,8 @@ class WraithByteCompiler:
             else:
                 vmb_protos.append(vmb_backend.compile_prototype(ir_proto))
 
+        opaque_layout = OpaqueRuntimeLayout.from_seed(build_config.master_seed)
+
         a = build_config.vm_a_profile
         wb1a_blob = WB1ASerializer.serialize(
             prototypes=vma_protos,
@@ -171,6 +173,8 @@ class WraithByteCompiler:
             layout_id=a.layout_permutation_id,
             key_seed_salt=a.key_seed_salt,
             const_xor_key=a.const_xor_key,
+            master_seed=build_config.master_seed,
+            header_order_a=opaque_layout.header_order_a,
             opcode_aliases=a.opcode_aliases,
             handler_shuffle=a.handler_shuffle,
             const_stride=a.const_stride,
@@ -188,6 +192,8 @@ class WraithByteCompiler:
             opcode_map=b.opcode_map,
             stream_iv=b.stream_iv,
             const_add_key=b.const_add_key,
+            master_seed=build_config.master_seed,
+            header_order_b=opaque_layout.header_order_b,
             opcode_aliases=b.opcode_aliases,
             handler_shuffle=b.handler_shuffle,
             const_stride=b.const_stride,
@@ -197,6 +203,14 @@ class WraithByteCompiler:
             str_iv_hi=b.str_iv_hi,
         )
 
+        wb1a_full = build_config.build_metadata_bytes + wb1a_blob
+        wb1a_hash = compute_blob_hash(wb1a_full)
+        wb1a_for_b85 = apply_outer_xor(wb1a_full, opaque_layout.outer_xor_iv_a, opaque_layout.outer_xor_mult_a, opaque_layout.outer_xor_add_a)
+
+        wb1b_full = build_config.build_metadata_bytes + wb1b_blob
+        wb1b_hash = compute_blob_hash(wb1b_full)
+        wb1b_for_b85 = apply_outer_xor(wb1b_full, opaque_layout.outer_xor_iv_b, opaque_layout.outer_xor_mult_b, opaque_layout.outer_xor_add_b)
+
         manifest = IntegrityManager.create_and_verify_manifest(
             source_sha256=ir_module.source_sha256,
             wb1a_blob=wb1a_blob,
@@ -205,17 +219,18 @@ class WraithByteCompiler:
             build_config=build_config,
         )
 
-        opaque_layout = OpaqueRuntimeLayout.from_seed(build_config.master_seed)
         prelude_luau = CrossVMBridgeGenerator.generate_luau_prelude(opaque_layout)
         vma_runtime_luau = VMARuntimeGenerator.generate_luau_runtime(
             profile=build_config.vm_a_profile,
-            wb1a_blob=wb1a_blob,
+            wb1a_blob=wb1a_for_b85,
             layout=opaque_layout,
+            blob_hash=wb1a_hash,
         )
         vmb_runtime_luau = VMBRuntimeGenerator.generate_luau_runtime(
             profile=build_config.vm_b_profile,
-            wb1b_blob=wb1b_blob,
+            wb1b_blob=wb1b_for_b85,
             layout=opaque_layout,
+            blob_hash=wb1b_hash,
         )
         bridge_luau = CrossVMBridgeGenerator.generate_luau_bridge(
             plan=plan,

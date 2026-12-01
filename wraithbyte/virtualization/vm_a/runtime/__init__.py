@@ -10,6 +10,7 @@ class VMARuntimeGenerator:
         profile: VMADiversificationProfile,
         wb1a_blob: bytes,
         layout: OpaqueRuntimeLayout,
+        blob_hash: int = 0,
     ) -> str:
         b85_payload = encode_encrypted_base85_blob(
             raw_blob=wb1a_blob,
@@ -37,9 +38,32 @@ local VMA_DISPATCH = {{}}
 local function vma_decode_blob(raw_b85)
     if #raw_b85 == 0 then return end
     local enc_bytes = _wb_b85_dec(raw_b85)
-    local bytes = _wb_rolling_unmask(enc_bytes, {layout.b85_mult_a}, {layout.b85_add_a}, {layout.b85_fall_a}, {layout.feistel_k1_a}, {layout.feistel_k2_a})
-    if #bytes == 0 then return end
+    local feistel_out = _wb_rolling_unmask(enc_bytes, {layout.b85_mult_a}, {layout.b85_add_a}, {layout.b85_fall_a}, {layout.feistel_k1_a}, {layout.feistel_k2_a})
+    if #feistel_out == 0 then return end
+    local xiv, xmult, xadd = {layout.outer_xor_iv_a}, {layout.outer_xor_mult_a}, {layout.outer_xor_add_a}
+    local xstate = _wb_band(xiv, 255)
+    local n_fo = #feistel_out
+    local bytes = {{}}
+    for xi = 1, n_fo do
+        bytes[xi] = _wb_bxor(feistel_out[xi], xstate)
+        xstate = _wb_band(xstate * xmult + xadd, 255)
+    end
+    local expected_hash = {blob_hash}
+    if expected_hash ~= 0 then
+        local h = 2166136261
+        for hi = 1, n_fo do
+            local b = bytes[hi]
+            local lo = _wb_band(_wb_lshift(h, 5), 4294967295)
+            local hb = _wb_band(_wb_rshift(h, 27), 4294967295)
+            h = _wb_band(_wb_bxor(_wb_bor(lo, hb), b), 4294967295)
+        end
+        if h ~= expected_hash then return end
+    end
     local pos = 1
+    if bytes[pos] ~= 87 or bytes[pos+1] ~= 66 or bytes[pos+2] ~= 77 or bytes[pos+3] ~= 68 then
+        return
+    end
+    pos += 36
     local function read_u8()
         local v = bytes[pos]
         pos += 1
@@ -55,20 +79,13 @@ local function vma_decode_blob(raw_b85)
         pos += 4
         return b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
     end
-    local function read_f64()
-        local raw = _wb_char(
-            bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3],
-            bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]
-        )
-        pos += 8
-        return _wb_unpack_f(_wb_str_f64_le, raw)
-    end
 
     local m0, m1, m2, m3 = read_u8(), read_u8(), read_u8(), read_u8()
     if m0 ~= 87 or m1 ~= 66 or m2 ~= 49 or m3 ~= 65 then
         return
     end
     local ver = read_u8()
+    local _hoa = read_u8()
     local layout_id = read_u8()
     local salt = read_u32()
     local n_dispatch = read_u8()
@@ -77,19 +94,54 @@ local function vma_decode_blob(raw_b85)
         local hidx = read_u8()
         VMA_DISPATCH[code] = hidx
     end
-    local proto_count = read_u16()
-    if ver ~= 2 or layout_id ~= {profile.layout_permutation_id} then
+    if ver ~= 3 or layout_id ~= {profile.layout_permutation_id} then
         return
     end
 
+    local pool_count = read_u16()
+    local pool = {{}}
+    for pi = 0, pool_count - 1 do
+        local slen = read_u32()
+        local chars = {{}}
+        local pool_key = _wb_bxor({profile.const_xor_key}, _wb_band(pi * 55 + 19, 255))
+        for j = 0, slen - 1 do
+            local eb = read_u8()
+            local kb = _wb_band(pool_key + j * {profile.const_stride}, 255)
+            chars[j + 1] = _wb_char(_wb_bxor(eb, kb))
+        end
+        pool[pi] = _wb_concat(chars)
+    end
+
+    local proto_count = read_u16()
+
     for _ = 1, proto_count do
-        local proto_id = read_u16()
-        local num_params = read_u8()
-        local is_vararg = (read_u8() == 1)
-        local max_regs = read_u16()
+        local proto_id, num_params, is_vararg_b, max_regs
+        if {layout.header_order_a} == 0 then
+            proto_id = read_u16()
+            num_params = read_u8()
+            is_vararg_b = read_u8()
+            max_regs = read_u16()
+        elseif {layout.header_order_a} == 1 then
+            max_regs = read_u16()
+            proto_id = read_u16()
+            is_vararg_b = read_u8()
+            num_params = read_u8()
+        elseif {layout.header_order_a} == 2 then
+            num_params = read_u8()
+            max_regs = read_u16()
+            proto_id = read_u16()
+            is_vararg_b = read_u8()
+        else
+            is_vararg_b = read_u8()
+            num_params = read_u8()
+            max_regs = read_u16()
+            proto_id = read_u16()
+        end
+        local is_vararg = (is_vararg_b == 1)
         local num_upvals = read_u16()
         local num_captured = read_u16()
         local num_consts = read_u16()
+        local proto_key = read_u32()
 
         local upvals = {{}}
         for u = 1, num_upvals do
@@ -113,18 +165,16 @@ local function vma_decode_blob(raw_b85)
             elseif tag == 162 then
                 consts[k] = true
             elseif tag == 163 then
-                consts[k] = read_f64()
-            elseif tag == 164 then
-                local slen = read_u32()
-                local chars = {{}}
-                local str_iv = (proto_id * {profile.str_iv_lo} + k * {profile.str_iv_hi}) % 256
-                local eff_key = _wb_bxor({profile.const_xor_key}, str_iv)
-                for si = 0, slen - 1 do
-                    local mb = read_u8()
-                    local kb = (eff_key + si * {profile.const_stride}) % 256
-                    chars[si + 1] = _wb_char(_wb_bxor(mb, kb))
+                local enc = {{}}
+                local f64_iv = _wb_band(proto_id * {profile.str_iv_lo} + k * {profile.str_iv_hi}, 255)
+                local eff_key = _wb_bxor({profile.const_xor_key}, f64_iv)
+                for j = 0, 7 do
+                    enc[j + 1] = read_u8()
                 end
-                consts[k] = _wb_concat(chars)
+                consts[k] = {{false, enc, eff_key, {profile.const_stride}}}
+            elseif tag == 165 then
+                local pi = read_u16()
+                consts[k] = pool[pi]
             else
                 return
             end
@@ -152,13 +202,13 @@ local function vma_decode_blob(raw_b85)
         local insts = {{}}
         local p_mul1 = _wb_band((proto_id + 1) * {profile.inst_pmix_lo}, 4294967295)
         local p_mul2 = _wb_band((proto_id + 7) * {profile.inst_pmix_hi}, 4294967295)
-        local salt_shr = _wb_rshift(salt, 1)
+        local proto_key_shr = _wb_rshift(proto_key, 1)
 
         for idx = 0, num_insts - 1 do
             local enc_lo = read_u32()
             local enc_hi = read_u32()
-            local m_lo = _wb_bxor(salt, p_mul1, _wb_band((idx + 1) * {profile.inst_imix_lo}, 4294967295))
-            local m_hi = _wb_bxor(salt_shr, p_mul2, _wb_band((idx + 3) * {profile.inst_imix_hi}, 4294967295))
+            local m_lo = _wb_bxor(proto_key, p_mul1, _wb_band((idx + 1) * {profile.inst_imix_lo}, 4294967295))
+            local m_hi = _wb_bxor(proto_key_shr, p_mul2, _wb_band((idx + 3) * {profile.inst_imix_hi}, 4294967295))
             local w_lo = _wb_bxor(enc_lo, m_lo)
             local w_hi = _wb_bxor(enc_hi, m_hi)
 
@@ -257,7 +307,17 @@ end
         cd_n = layout.cd_nargs_key
 
         if mnem == VMAOp.A_LOADK:
-            return f"{ind}R[inst[{k_a}]] = consts[inst[{k_b}]]"
+            return (
+                f"{ind}local c = consts[inst[{k_b}]]\n"
+                f"{ind}if _wb_type(c) == _wb_str_tbl then\n"
+                f"{ind}    local enc, fk, cs = c[1][2], c[1][3], c[1][4]\n"
+                f"{ind}    local chars = {{}}\n"
+                f"{ind}    for j = 0, 7 do chars[j+1] = _wb_char(_wb_bxor(enc[j+1], _wb_band(fk + j*cs, 255))) end\n"
+                f"{ind}    c = _wb_unpack_f(_wb_str_f64_le, _wb_concat(chars))\n"
+                f"{ind}    consts[inst[{k_b}]] = c\n"
+                f"{ind}end\n"
+                f"{ind}R[inst[{k_a}]] = c"
+            )
         if mnem == VMAOp.A_MOVE:
             return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]]"
         if mnem == VMAOp.A_BOXCELL:

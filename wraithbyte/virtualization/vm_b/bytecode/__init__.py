@@ -3,6 +3,8 @@ from enum import Enum
 import struct
 from typing import Any
 
+from wraithbyte.diversification import WraithDRBG
+
 
 class VMBOp(str, Enum):
     B_PUSHK = "B_PUSHK"
@@ -117,6 +119,7 @@ VMB_TAG_BOOL_F = 0x20
 VMB_TAG_BOOL_T = 0x21
 VMB_TAG_F64_BE = 0x30
 VMB_TAG_UTF8 = 0x40
+VMB_TAG_UTF8_IDX = 0x41
 
 
 @dataclass(frozen=True)
@@ -217,9 +220,14 @@ def unmask_vmb_instruction_stream(
     return bytes(out)
 
 
+def _derive_proto_stream_iv(master_seed: bytes, proto_id: int) -> int:
+    drbg = WraithDRBG(master_seed + struct.pack("<I", proto_id), "PROTO_KEY_B_V1")
+    return drbg.rand_u32()
+
+
 class WB1BSerializer:
     MAGIC = b"WB1B"
-    VERSION = 0x03
+    VERSION = 0x04
 
     @classmethod
     def serialize(
@@ -228,6 +236,8 @@ class WB1BSerializer:
         opcode_map: dict[str, int],
         stream_iv: int,
         const_add_key: int,
+        master_seed: bytes = b"",
+        header_order_b: int = 0,
         opcode_aliases: dict[str, tuple[int, ...]] | None = None,
         handler_shuffle: tuple[str, ...] | None = None,
         const_stride: int = 17,
@@ -266,9 +276,20 @@ class WB1BSerializer:
                 except (KeyError, ValueError):
                     pass
 
+        pool: list[str] = []
+        pool_lookup: dict[tuple[int, int], int] = {}
+        for proto in prototypes:
+            for k_idx, c in enumerate(proto.constants):
+                if c.tag == VMB_TAG_UTF8:
+                    s = str(c.value)
+                    if s not in pool:
+                        pool.append(s)
+                    pool_lookup[(proto.proto_id, k_idx)] = pool.index(s)
+
         chunks: list[bytes] = [
             cls.MAGIC,
-            struct.pack(">BI", cls.VERSION, stream_iv & 0xFFFFFFFF),
+            struct.pack(">BB", cls.VERSION, header_order_b & 0xFF),
+            struct.pack(">I", stream_iv & 0xFFFFFFFF),
             struct.pack(">B", len(dispatch_entries)),
         ]
         for code, hidx in dispatch_entries:
@@ -276,30 +297,57 @@ class WB1BSerializer:
         chunks.append(struct.pack(">B", len(arity_entries)))
         for hidx, arity in arity_entries:
             chunks.append(struct.pack(">BB", hidx, arity))
+
+        pool_data: list[bytes] = [encode_uleb128(len(pool))]
+        for pi, s in enumerate(pool):
+            raw_s = s.encode("utf-8")
+            pool_key = (const_add_key + pi * 37 + 11) & 0xFF
+            enc_s = bytes((b + pool_key + j * const_stride) & 0xFF for j, b in enumerate(raw_s))
+            pool_data.append(encode_uleb128(len(enc_s)))
+            pool_data.append(enc_s)
+        chunks.append(b"".join(pool_data))
+
         chunks.append(encode_uleb128(len(prototypes)))
 
         for proto in prototypes:
+            proto_stream_iv = _derive_proto_stream_iv(master_seed, proto.proto_id) if master_seed else stream_iv
             p_buf: list[bytes] = []
             flags = 0x01 if proto.is_vararg else 0x00
             p_buf.append(encode_uleb128(proto.proto_id))
+            p_buf.append(struct.pack(">I", proto_stream_iv & 0xFFFFFFFF))
             p_buf.append(struct.pack(">B", flags))
-            p_buf.append(encode_uleb128(proto.num_params))
-            p_buf.append(encode_uleb128(proto.num_locals))
-            p_buf.append(encode_uleb128(proto.max_stack_depth))
+
+            if header_order_b == 0:
+                p_buf.append(encode_uleb128(proto.num_params))
+                p_buf.append(encode_uleb128(proto.num_locals))
+                p_buf.append(encode_uleb128(proto.max_stack_depth))
+            elif header_order_b == 1:
+                p_buf.append(encode_uleb128(proto.num_locals))
+                p_buf.append(encode_uleb128(proto.max_stack_depth))
+                p_buf.append(encode_uleb128(proto.num_params))
+            elif header_order_b == 2:
+                p_buf.append(encode_uleb128(proto.max_stack_depth))
+                p_buf.append(encode_uleb128(proto.num_params))
+                p_buf.append(encode_uleb128(proto.num_locals))
+            else:
+                p_buf.append(encode_uleb128(proto.num_locals))
+                p_buf.append(encode_uleb128(proto.num_params))
+                p_buf.append(encode_uleb128(proto.max_stack_depth))
 
             p_buf.append(encode_uleb128(len(proto.constants)))
             for k_idx, c in enumerate(proto.constants):
-                p_buf.append(struct.pack(">B", c.tag))
+                effective_tag = VMB_TAG_UTF8_IDX if c.tag == VMB_TAG_UTF8 else c.tag
+                p_buf.append(struct.pack(">B", effective_tag))
                 if c.tag in (VMB_TAG_NIL, VMB_TAG_BOOL_F, VMB_TAG_BOOL_T):
                     pass
                 elif c.tag == VMB_TAG_F64_BE:
-                    p_buf.append(struct.pack(">d", float(c.value)))
+                    raw_bytes = struct.pack(">d", float(c.value))
+                    f64_iv = (proto.proto_id * str_iv_lo + k_idx * str_iv_hi) & 0xFF
+                    enc_bytes = bytes((b + const_add_key + j * const_stride + f64_iv) & 0xFF for j, b in enumerate(raw_bytes))
+                    p_buf.append(enc_bytes)
                 elif c.tag == VMB_TAG_UTF8:
-                    raw_s = str(c.value).encode("utf-8")
-                    str_iv = (proto.proto_id * str_iv_lo + k_idx * str_iv_hi) & 0xFF
-                    enc_s = bytes(((b + const_add_key + idx * const_stride + str_iv) & 0xFF) for idx, b in enumerate(raw_s))
-                    p_buf.append(encode_uleb128(len(enc_s)))
-                    p_buf.append(enc_s)
+                    pi = pool_lookup[(proto.proto_id, k_idx)]
+                    p_buf.append(encode_uleb128(pi))
                 else:
                     raise ValueError(f"Unknown WB1B constant tag {c.tag:#x}")
 
@@ -327,7 +375,7 @@ class WB1BSerializer:
                     inst_bytes_list.append(encode_uleb128(operand))
 
             raw_inst_stream = b"".join(inst_bytes_list)
-            masked_stream = mask_vmb_instruction_stream(raw_inst_stream, stream_iv, proto.proto_id, stream_step, stream_add)
+            masked_stream = mask_vmb_instruction_stream(raw_inst_stream, proto_stream_iv, proto.proto_id, stream_step, stream_add)
 
             p_buf.append(encode_uleb128(len(proto.instructions)))
             p_buf.append(encode_uleb128(len(masked_stream)))

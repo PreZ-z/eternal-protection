@@ -84,6 +84,24 @@ def encode_encrypted_base85_blob(
     return "".join(out_chars)
 
 
+def apply_outer_xor(blob: bytes, iv: int, mult: int, add: int) -> bytes:
+    state = iv & 0xFF
+    out = bytearray(len(blob))
+    for i, b in enumerate(blob):
+        out[i] = b ^ state
+        state = (state * mult + add) & 0xFF
+    return bytes(out)
+
+
+def compute_blob_hash(blob: bytes) -> int:
+    h = 2166136261
+    for b in blob:
+        h_lo = (h << 5) & 0xFFFFFFFF
+        h_hi = (h >> 27) & 0xFFFFFFFF
+        h = ((h_lo | h_hi) ^ b) & 0xFFFFFFFF
+    return h
+
+
 @dataclass(frozen=True)
 class OpaqueRuntimeLayout:
     b85_init_a: int
@@ -114,6 +132,14 @@ class OpaqueRuntimeLayout:
     probe_m1: int = 104729
     probe_m2: int = 130003
     entry_style: int = 0
+    outer_xor_iv_a: int = 0x37
+    outer_xor_mult_a: int = 0xB3
+    outer_xor_add_a: int = 0x1F
+    outer_xor_iv_b: int = 0x5D
+    outer_xor_mult_b: int = 0xC7
+    outer_xor_add_b: int = 0x2B
+    header_order_a: int = 0
+    header_order_b: int = 0
 
     @classmethod
     def from_seed(cls, master_seed: bytes) -> "OpaqueRuntimeLayout":
@@ -161,4 +187,12 @@ class OpaqueRuntimeLayout:
             probe_m1=drbg.rand_range(50000, 300000),
             probe_m2=drbg.rand_range(50000, 300000),
             entry_style=drbg.rand_range(0, 4),
+            outer_xor_iv_a=drbg.rand_range(1, 255),
+            outer_xor_mult_a=(drbg.rand_range(15, 120) * 2 + 1) & 0xFF,
+            outer_xor_add_a=drbg.rand_range(1, 253),
+            outer_xor_iv_b=drbg.rand_range(1, 255),
+            outer_xor_mult_b=(drbg.rand_range(15, 120) * 2 + 1) & 0xFF,
+            outer_xor_add_b=drbg.rand_range(1, 253),
+            header_order_a=drbg.rand_range(0, 4),
+            header_order_b=drbg.rand_range(0, 4),
         )

@@ -1,6 +1,7 @@
 import struct
 import zlib
 
+from wraithbyte.diversification import WraithDRBG
 from wraithbyte.virtualization.vm_a.bytecode import (
     LAYOUT_PERMUTATIONS,
     VMAOp,
@@ -8,6 +9,7 @@ from wraithbyte.virtualization.vm_a.bytecode import (
     VMA_TAG_FALSE,
     VMA_TAG_NIL,
     VMA_TAG_STR,
+    VMA_TAG_STR_IDX,
     VMA_TAG_TRUE,
     WB1ASerializer,
     unpack_vma_instruction_word,
@@ -17,6 +19,11 @@ from wraithbyte.virtualization.vm_a.bytecode import (
 
 class VMABytecodeValidationError(Exception):
     pass
+
+
+def _derive_proto_key_a(master_seed: bytes, proto_id: int) -> int:
+    drbg = WraithDRBG(master_seed + struct.pack("<I", proto_id), "PROTO_KEY_A_V1")
+    return drbg.rand_u32() | 0x01010101
 
 
 class VMABytecodeValidator:
@@ -29,6 +36,8 @@ class VMABytecodeValidator:
         blob: bytes,
         inverse_opcode_map: dict[int, str],
         const_xor_key: int,
+        master_seed: bytes = b"",
+        header_order_a: int = 0,
         known_proto_ids: set[int] | None = None,
         const_stride: int = 13,
         inst_pmix_lo: int = 0x9E3779B9,
@@ -38,27 +47,45 @@ class VMABytecodeValidator:
         str_iv_lo: int = 7,
         str_iv_hi: int = 13,
     ) -> int:
-        if len(blob) < 11:
+        if len(blob) < 12:
             raise VMABytecodeValidationError("WB1A payload truncated before header completion")
 
         magic = blob[:4]
         if magic != WB1ASerializer.MAGIC:
             raise VMABytecodeValidationError(f"Invalid WB1A magic header: {magic!r}")
 
-        version, layout_id, key_seed_salt = struct.unpack_from("<BBI", blob, 4)
+        version = blob[4]
+        _hoa = blob[5]
+        layout_id = blob[6]
+        (key_seed_salt,) = struct.unpack_from("<I", blob, 7)
+
         if version != WB1ASerializer.VERSION:
             raise VMABytecodeValidationError(f"Unsupported WB1A format version {version:#x}")
 
         if layout_id not in LAYOUT_PERMUTATIONS:
             raise VMABytecodeValidationError(f"Invalid WB1A layout permutation ID {layout_id}")
 
-        offset = 10
+        offset = 11
         dispatch_count = blob[offset]
         offset += 1
         offset += dispatch_count * 2
 
         if offset + 2 > len(blob):
-            raise VMABytecodeValidationError("WB1A proto count truncated after dispatch table")
+            raise VMABytecodeValidationError("WB1A pool count truncated after dispatch table")
+        (pool_count,) = struct.unpack_from("<H", blob, offset)
+        offset += 2
+
+        for _ in range(pool_count):
+            if offset + 4 > len(blob):
+                raise VMABytecodeValidationError("WB1A pool entry length truncated")
+            (slen,) = struct.unpack_from("<I", blob, offset)
+            offset += 4
+            if offset + slen > len(blob):
+                raise VMABytecodeValidationError("WB1A pool entry data truncated")
+            offset += slen
+
+        if offset + 2 > len(blob):
+            raise VMABytecodeValidationError("WB1A proto count truncated after pool")
         (proto_count,) = struct.unpack_from("<H", blob, offset)
         offset += 2
 
@@ -68,9 +95,12 @@ class VMABytecodeValidator:
                 offset=offset,
                 layout_id=layout_id,
                 key_seed_salt=key_seed_salt,
+                master_seed=master_seed,
+                header_order_a=header_order_a,
                 inverse_opcode_map=inverse_opcode_map,
                 const_xor_key=const_xor_key,
                 known_proto_ids=known_proto_ids,
+                pool_count=pool_count,
                 const_stride=const_stride,
                 inst_pmix_lo=inst_pmix_lo,
                 inst_pmix_hi=inst_pmix_hi,
@@ -92,9 +122,12 @@ class VMABytecodeValidator:
         offset: int,
         layout_id: int,
         key_seed_salt: int,
+        master_seed: bytes,
+        header_order_a: int,
         inverse_opcode_map: dict[int, str],
         const_xor_key: int,
         known_proto_ids: set[int] | None,
+        pool_count: int,
         const_stride: int = 13,
         inst_pmix_lo: int = 0x9E3779B9,
         inst_pmix_hi: int = 0xC2B2AE35,
@@ -104,19 +137,21 @@ class VMABytecodeValidator:
         str_iv_hi: int = 13,
     ) -> int:
         proto_start = offset
-        if offset + 12 > len(blob):
+        if offset + 6 > len(blob):
             raise VMABytecodeValidationError("WB1A prototype header truncated")
 
-        (
-            proto_id,
-            num_params,
-            is_vararg,
-            max_regs,
-            num_upvals,
-            num_captured,
-            num_consts,
-        ) = struct.unpack_from("<HBBHHHH", blob, offset)
-        offset += 12
+        if header_order_a == 0:
+            proto_id, num_params, is_vararg, max_regs = struct.unpack_from("<HBBH", blob, offset)
+            offset += 6
+        elif header_order_a == 1:
+            max_regs, proto_id, is_vararg, num_params = struct.unpack_from("<HHBB", blob, offset)
+            offset += 6
+        elif header_order_a == 2:
+            num_params, max_regs, proto_id, is_vararg = struct.unpack_from("<BHHB", blob, offset)
+            offset += 6
+        else:
+            is_vararg, num_params, max_regs, proto_id = struct.unpack_from("<BBHH", blob, offset)
+            offset += 6
 
         if is_vararg not in (0, 1):
             raise VMABytecodeValidationError(f"Invalid is_vararg flag {is_vararg} in WB1A prototype {proto_id}")
@@ -126,6 +161,13 @@ class VMABytecodeValidator:
 
         if num_params > max_regs:
             raise VMABytecodeValidationError(f"num_params ({num_params}) exceeds max_regs ({max_regs})")
+
+        if offset + 10 > len(blob):
+            raise VMABytecodeValidationError("WB1A prototype counts+key truncated")
+        num_upvals, num_captured, num_consts = struct.unpack_from("<HHH", blob, offset)
+        offset += 6
+        (proto_key,) = struct.unpack_from("<I", blob, offset)
+        offset += 4
 
         if num_consts > self.MAX_CONSTS_LIMIT:
             raise VMABytecodeValidationError(f"Constant count {num_consts} exceeds limit")
@@ -159,21 +201,20 @@ class VMABytecodeValidator:
                 if offset + 8 > len(blob):
                     raise VMABytecodeValidationError("WB1A float64 constant truncated")
                 offset += 8
+            elif tag == VMA_TAG_STR_IDX:
+                if offset + 2 > len(blob):
+                    raise VMABytecodeValidationError("WB1A pool ref truncated")
+                (pi,) = struct.unpack_from("<H", blob, offset)
+                offset += 2
+                if pi >= pool_count:
+                    raise VMABytecodeValidationError(f"Pool index {pi} out of range ({pool_count})")
             elif tag == VMA_TAG_STR:
                 if offset + 4 > len(blob):
-                    raise VMABytecodeValidationError("WB1A string constant length truncated")
+                    raise VMABytecodeValidationError("WB1A legacy string constant length truncated")
                 (slen,) = struct.unpack_from("<I", blob, offset)
                 offset += 4
                 if offset + slen > len(blob):
                     raise VMABytecodeValidationError("WB1A string constant payload truncated")
-                masked = blob[offset : offset + slen]
-                str_iv = (proto_id * str_iv_lo + k_idx * str_iv_hi) & 0xFF
-                eff_key = (const_xor_key ^ str_iv) & 0xFF
-                unmasked = bytes((b ^ ((eff_key + idx * const_stride) & 0xFF)) for idx, b in enumerate(masked))
-                try:
-                    unmasked.decode("utf-8")
-                except UnicodeDecodeError as exc:
-                    raise VMABytecodeValidationError("WB1A string constant invalid UTF-8") from exc
                 offset += slen
             else:
                 raise VMABytecodeValidationError(f"Invalid WB1A constant tag {tag:#x}")
@@ -224,9 +265,11 @@ class VMABytecodeValidator:
             )
         offset += 4
 
+        effective_key = _derive_proto_key_a(master_seed, proto_id) if master_seed else (key_seed_salt | 0x01010101)
+
         for idx in range(num_insts):
             word = blob[inst_bytes_start + idx * 8 : inst_bytes_start + (idx + 1) * 8]
-            m_lo, m_hi = vma_word_mask(key_seed_salt, proto_id, idx, inst_pmix_lo, inst_pmix_hi, inst_imix_lo, inst_imix_hi)
+            m_lo, m_hi = vma_word_mask(effective_key, proto_id, idx, inst_pmix_lo, inst_pmix_hi, inst_imix_lo, inst_imix_hi)
             try:
                 op_num, a, b, c, _ = unpack_vma_instruction_word(word, layout_id, m_lo, m_hi)
             except ValueError as exc:
@@ -292,7 +335,7 @@ class VMABytecodeValidator:
             check_reg(b)
         elif mnem in (VMAOp.A_GETENV, VMAOp.A_SETENV):
             check_reg(a)
-            if not (0 <= b < num_consts) or const_tags[b] != VMA_TAG_STR:
+            if not (0 <= b < num_consts) or const_tags[b] not in (VMA_TAG_STR, VMA_TAG_STR_IDX):
                 raise VMABytecodeValidationError(f"{mnem.value} requires valid STRING constant index (got {b})")
         elif mnem == VMAOp.A_NEWTBL:
             check_reg(a)
