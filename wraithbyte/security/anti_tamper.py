@@ -1,17 +1,18 @@
 """
-Anti-tamper protection layer — MoonSec V3 style.
+Anti-tamper protection layer — MoonSec V3 style, executor-compatible.
 
 Checks (all run inside the VM as encrypted bytecode):
-  1. Watermark          — bridge sets a build-specific secret in _G; must match
-  2. C-function identity — standard builtins (type/pcall/rawget/…) must be native C,
-                           not Lua wrappers injected by a logger/hooker
-  3. Env API Lua-wrap    — executor APIs (hookfunction/getgenv/…) in the global env
-                           must be C (native executor) or absent; Lua-wrapped = logger
-  4. debug.gethook       — no active debug hooks
-  5. debug.traceback     — stack trace must not contain logger signatures
-  6. Roblox typeof       — game/workspace must be Instances (Roblox-specific)
-  7. _G / fenv integrity — _G must have no metatable; fenv metatable must not be blocked
-  8. print identity      — print captured at start must equal print after some work
+  1. Watermark        — bridge sets a build-specific secret in _G; must match
+  2. Env API Lua-wrap — executor APIs (hookfunction/getgenv/…) must be C or absent;
+                        Lua-wrapped means a logger is sitting on top of the real API
+  3. traceback scan   — stack trace must not contain known logger signatures
+  4. Roblox typeof    — game/workspace must be Instances (Roblox-specific sanity)
+
+Intentionally NOT checked (would fire in legitimate executors):
+  - C-function identity of builtins (some executors sandbox pcall/type)
+  - debug.gethook     (executors may set hooks)
+  - _G / fenv metatable (executors inject metatables for sandboxing)
+  - print identity    (executors routinely hook print)
 
 Usage in pipeline:
     cfg   = AntiTamperInjector.derive_config(build_config.master_seed)
@@ -92,15 +93,8 @@ class AntiTamperInjector:
             "local function __wb_at_run()\n"
             "    -- Check 1: watermark\n"
             "    if __wb_at_actual ~= __wb_at_expected then __wb_at_die() end\n"
-            "    -- Check 2: builtins must be native C (Lua-wrapped = hooked by logger)\n"
-            "    local __wb_fns = {\n"
-            "        type, pcall, rawget, rawset, pairs, ipairs, next, select,\n"
-            "        getmetatable, setmetatable, tostring, tonumber, error, assert, xpcall, print\n"
-            "    }\n"
-            "    for _, f in ipairs(__wb_fns) do\n"
-            "        if not __wb_at_is_c(f) then __wb_at_die() end\n"
-            "    end\n"
-            "    -- Check 3: executor/logger APIs — Lua-wrapped = logger sitting on top\n"
+            "    -- Check 2: executor/logger APIs — Lua-wrapped means a logger is sitting on top\n"
+            "    -- (native executor APIs are C; only loggers wrap them in Lua)\n"
             "    local __wb_ok_ev, __wb_ev = pcall(function()\n"
             "        return (getfenv and getfenv(0)) or _G\n"
             "    end)\n"
@@ -119,16 +113,8 @@ class AntiTamperInjector:
             "            end\n"
             "        end\n"
             "    end\n"
-            "    -- Check 4: debug hook must be clear\n"
+            "    -- Check 3: traceback must not contain logger signatures\n"
             "    local __wb_dbg = debug\n"
-            "    if __wb_dbg ~= nil then\n"
-            "        local sh, gh = __wb_dbg.sethook, __wb_dbg.gethook\n"
-            "        if type(sh) == 'function' and type(gh) == 'function' then\n"
-            "            pcall(sh)\n"
-            "            if gh() ~= nil then __wb_at_die() end\n"
-            "        end\n"
-            "    end\n"
-            "    -- Check 5: traceback must not contain logger signatures\n"
             "    local __wb_ok_tb, __wb_tb = pcall(function()\n"
             "        if __wb_dbg and __wb_dbg.traceback then\n"
             "            return __wb_dbg.traceback('WB_PROBE')\n"
@@ -141,7 +127,7 @@ class AntiTamperInjector:
             "            __wb_at_die()\n"
             "        end\n"
             "    end\n"
-            "    -- Check 6: Roblox typeof sanity\n"
+            "    -- Check 4: Roblox typeof sanity (executors still have real game/workspace)\n"
             "    local __wb_ok_g, __wb_g = pcall(function() return game end)\n"
             "    if __wb_ok_g and __wb_g ~= nil then\n"
             "        local ot, tn = pcall(typeof, __wb_g)\n"
@@ -152,22 +138,6 @@ class AntiTamperInjector:
             "        local ot2, tn2 = pcall(typeof, __wb_w)\n"
             "        if ot2 and type(tn2) == 'string' and tn2 ~= 'Instance' then __wb_at_die() end\n"
             "    end\n"
-            "    -- Check 7: _G / fenv metatable integrity\n"
-            "    if getmetatable(_G) ~= nil then __wb_at_die() end\n"
-            "    local __wb_ok_fe, __wb_fe = pcall(function() return getfenv and getfenv(0) end)\n"
-            "    if __wb_ok_fe and type(__wb_fe) == 'table' then\n"
-            "        local __wb_fe_mt = getmetatable(__wb_fe)\n"
-            "        if __wb_fe_mt == false then __wb_at_die() end\n"
-            "        if type(__wb_fe_mt) == 'table' and type(__wb_fe_mt.__index) == 'function' then\n"
-            "            local ok3, r = pcall(function() return __wb_fe_mt.__metatable end)\n"
-            "            if ok3 and r == false then __wb_at_die() end\n"
-            "        end\n"
-            "    end\n"
-            "    -- Check 8: print identity\n"
-            "    local __wb_cap = print\n"
-            "    local __wb_n = 0\n"
-            "    for __wb_i = 1, 64 do __wb_n += __wb_i end\n"
-            "    if print ~= __wb_cap then __wb_at_die() end\n"
             "end\n"
             "__wb_at_run()\n"
         )
