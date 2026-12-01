@@ -72,6 +72,7 @@ class WraithByteCompiler:
         enable_ast_predicates: bool = False,
         enable_ast_dead_code: bool = False,
         enable_anti_tamper: bool = False,
+        enable_ir_optimizer: bool = True,
     ) -> None:
         self.policy = policy
         self.deterministic = deterministic
@@ -86,6 +87,7 @@ class WraithByteCompiler:
         self.enable_ast_predicates = enable_ast_predicates
         self.enable_ast_dead_code = enable_ast_dead_code
         self.enable_anti_tamper = enable_anti_tamper
+        self.enable_ir_optimizer = enable_ir_optimizer
 
     def compile(self, source_code: str, file_name: str = "<input.luau>") -> WraithCompilationArtifact:
         raw_program = LuauParser.parse_source(source_code, file_name=file_name)
@@ -137,6 +139,10 @@ class WraithByteCompiler:
         semantic_result = LuauSemanticAnalyzer().analyze(program)
         ir_module = WraithIRGenerator(semantic_result).generate()
         WraithIRValidator().validate(ir_module)
+
+        if self.enable_ir_optimizer:
+            from wraithbyte.compiler.ir.optimizer import IROptimizer
+            ir_module = IROptimizer().optimize(ir_module)
 
         assignment_engine = VMAssignmentEngine(
             policy=self.policy,
@@ -255,7 +261,7 @@ class WraithByteCompiler:
                 runtime_renamer_res.renamed_program,
                 minify=self.minify_runtime,
             )
-            full_luau_output = f"-- this file was protected using WraithByte\n{emitted_body}\n"
+            full_luau_output = emitted_body + "\n"
         else:
             full_luau_output = raw_runtime_luau
 

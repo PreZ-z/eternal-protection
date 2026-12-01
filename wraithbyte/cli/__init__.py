@@ -54,6 +54,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_compile.add_argument("--ast-predicates", action="store_true", help="Inject number-theoretic opaque predicates before VM lowering")
     p_compile.add_argument("--ast-dead-code", action="store_true", help="Weave contextual dead code before VM lowering")
     p_compile.add_argument("--anti-tamper", action="store_true", help="Inject MoonSec V3-style anti-tamper checks (compiled into VM bytecode)")
+    p_compile.add_argument("--no-optimize", action="store_true", help="Disable IR optimizer (constant folding, DCE, slot compaction)")
     p_compile.add_argument("--seed", type=str, default="0x9F86D081884C7D65", help="Build diversification seed")
     p_compile.add_argument(
         "--non-deterministic",
@@ -127,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
                 enable_ast_predicates=args.ast_predicates,
                 enable_ast_dead_code=args.ast_dead_code,
                 enable_anti_tamper=args.anti_tamper,
+                enable_ir_optimizer=not args.no_optimize,
             )
             artifact = compiler.compile(code, file_name=src_path.name)
             out_path = Path(args.output)

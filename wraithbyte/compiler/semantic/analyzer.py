@@ -56,6 +56,7 @@ class LocalSymbol:
     slot: int
     func_id: int
     is_captured: bool = False
+    is_used: bool = False
 
 
 @dataclass(frozen=True)
@@ -139,6 +140,7 @@ class SemanticAnalysisResult:
     node_to_func_id: dict[int, int]
     ident_resolutions: dict[int, ResolvedSymbol]
     decl_symbols: dict[int, list[LocalSymbol]]
+    unused_locals: frozenset[tuple[int, int]] = frozenset()
 
 
 class LuauSemanticAnalyzer:
@@ -168,12 +170,19 @@ class LuauSemanticAnalyzer:
         self._analyze_block(program.body, push_new_scope=False)
         self.diagnostics.raise_if_errors()
 
+        unused: set[tuple[int, int]] = set()
+        for fid, scope in self.function_scopes.items():
+            for sym in scope.locals_list:
+                if not sym.is_used and not sym.is_captured:
+                    unused.add((fid, sym.slot))
+
         return SemanticAnalysisResult(
             program=program,
             function_scopes=self.function_scopes,
             node_to_func_id=self.node_to_func_id,
             ident_resolutions=self.ident_resolutions,
             decl_symbols=self.decl_symbols,
+            unused_locals=frozenset(unused),
         )
 
     def _alloc_func_id(self) -> int:
@@ -184,6 +193,7 @@ class LuauSemanticAnalyzer:
     def _resolve_name(self, func: FunctionScope, name: str) -> ResolvedSymbol:
         local_sym = func.lookup_local(name)
         if local_sym is not None:
+            local_sym.is_used = True
             return ResolvedSymbol(
                 name=name,
                 storage=SymbolStorage.LOCAL,
