@@ -3,8 +3,9 @@ Anti-tamper protection layer — MoonSec V3 style, executor-compatible.
 
 Checks (all run inside the VM as encrypted bytecode):
   1. Watermark        — bridge sets a build-specific secret in _G; must match
-  2. Env API Lua-wrap — executor APIs (hookfunction/getgenv/…) must be C or absent;
-                        Lua-wrapped means a logger is sitting on top of the real API
+  2. Env API Lua-wrap — executor APIs (hookfunction/getgenv/…) AND output/load channels
+                        (print/warn/writefile/rconsoleprint/loadstring) must be C or absent;
+                        Lua-wrapped = logger intercepting calls (executors use newcclosure → C)
   3. traceback scan   — stack trace must not contain known logger signatures
   4. Roblox typeof    — game/workspace must be Instances (Roblox-specific sanity)
 
@@ -93,8 +94,8 @@ class AntiTamperInjector:
             "local function __wb_at_run()\n"
             "    -- Check 1: watermark\n"
             "    if __wb_at_actual ~= __wb_at_expected then __wb_at_die() end\n"
-            "    -- Check 2: executor/logger APIs — Lua-wrapped means a logger is sitting on top\n"
-            "    -- (native executor APIs are C; only loggers wrap them in Lua)\n"
+            "    -- Check 2: output/load channels + executor APIs — Lua-wrapped = logger\n"
+            "    -- Executors use newcclosure (appears C); loggers use plain Lua functions\n"
             "    local __wb_ok_ev, __wb_ev = pcall(function()\n"
             "        return (getfenv and getfenv(0)) or _G\n"
             "    end)\n"
@@ -104,7 +105,9 @@ class AntiTamperInjector:
             "            'getrawmetatable', 'getgenv', 'getrenv', 'getsenv', 'getscriptenv',\n"
             "            'getscriptbytecode', 'decompile', 'getscriptclosure', 'getscripthash',\n"
             "            'setreadonly', 'isexecutorclosure', 'checkcaller',\n"
-            "            'dumpstring', 'make_writeable'\n"
+            "            'dumpstring', 'make_writeable',\n"
+            "            'print', 'writefile', 'rconsoleprint', 'warn',\n"
+            "            'loadstring'\n"
             "        }\n"
             "        for _, name in ipairs(__wb_names) do\n"
             "            local v = rawget(__wb_ev, name)\n"
