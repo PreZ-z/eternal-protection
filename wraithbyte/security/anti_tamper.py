@@ -1,13 +1,17 @@
 """
-Anti-tamper protection layer — MoonSec V3 inspired.
+Anti-tamper protection layer — MoonSec V3 style.
 
 Checks (all run inside the VM as encrypted bytecode):
-  1. Watermark        — bridge sets a build-specific secret in _G; VM constant must match
-  2. debug.getinfo    — detects Lua-wrapped (hook) loadstring / pcall
-  3. getconstants/islclosure — detects exploit-side introspection APIs
-  4. setfenv          — detects successful environment hijack
-  5. print identity   — print captured at start must equal print after some work
-  6. __tostring probe — bait object passed to print; unexpected __tostring call = hook
+  1. Watermark          — bridge sets a build-specific secret in _G; must match
+  2. C-function identity — standard builtins (type/pcall/rawget/…) must be native C,
+                           not Lua wrappers injected by a logger/hooker
+  3. Env API Lua-wrap    — executor APIs (hookfunction/getgenv/…) in the global env
+                           must be C (native executor) or absent; Lua-wrapped = logger
+  4. debug.gethook       — no active debug hooks
+  5. debug.traceback     — stack trace must not contain logger signatures
+  6. Roblox typeof       — game/workspace must be Instances (Roblox-specific)
+  7. _G / fenv integrity — _G must have no metatable; fenv metatable must not be blocked
+  8. print identity      — print captured at start must equal print after some work
 
 Usage in pipeline:
     cfg   = AntiTamperInjector.derive_config(build_config.master_seed)
@@ -44,12 +48,15 @@ class AntiTamperInjector:
         Return Luau source that gets prepended to user code before compilation.
         It ends up as encrypted bytecode inside the VM_B blob.
 
-        Checks are designed for the Roblox environment:
-          - Only use APIs that are absent in legitimate game scripts but present
-            in exploit/executor contexts (hookfunction, getrawmetatable, etc.)
-          - Avoid setfenv and __tostring-on-print checks which cause false
-            positives in normal Roblox because setfenv works on Lua fns and
-            Roblox's print calls tostring() on all arguments.
+        MoonSec V3 style checks:
+          1. Watermark
+          2. C-function identity  — builtins must be native, not Lua-wrapped
+          3. Env API Lua-wrap     — executor APIs must be C or absent
+          4. debug.gethook        — no active hooks
+          5. debug.traceback      — no logger signatures (httplog/dumper/69ms)
+          6. Roblox typeof        — game/workspace must be Instances
+          7. _G / fenv integrity  — no injected metatables
+          8. print identity
         """
         wm_v = cfg.watermark_value
         wm_k = cfg.watermark_key
@@ -57,38 +64,110 @@ class AntiTamperInjector:
         return (
             f'local __wb_at_expected = "{wm_v}"\n'
             f"local __wb_at_actual = {wm_k}\n"
+            "local function __wb_at_die() while true do end end\n"
+            "local function __wb_at_is_c(f)\n"
+            "    local ok, s = pcall(function()\n"
+            "        local d = debug\n"
+            "        if d then\n"
+            "            if d.info then return d.info(f, 's') end\n"
+            "            if d.getinfo then\n"
+            "                local i = d.getinfo(f, 'S'); return i and i.what\n"
+            "            end\n"
+            "        end\n"
+            "    end)\n"
+            "    if ok and type(s) == 'string' then\n"
+            "        if s == 'Lua' then return false end\n"
+            "        if s ~= 'C' and s ~= '[C]' and string.sub(s, 1, 3) ~= '[C]' then\n"
+            "            if string.find(s, 'sandbox', 1, true) then return true end\n"
+            "            if #s > 2 then return false end\n"
+            "        end\n"
+            "    end\n"
+            "    local ok2, uv = pcall(function()\n"
+            "        local d = debug\n"
+            "        if d and d.getupvalue then return d.getupvalue(f, 1) end\n"
+            "    end)\n"
+            "    if ok2 and uv ~= nil then return false end\n"
+            "    return true\n"
+            "end\n"
             "local function __wb_at_run()\n"
-            "    -- Check 1: watermark — must match bridge-injected value\n"
-            "    if __wb_at_actual ~= __wb_at_expected then\n"
-            "        while true do end\n"
+            "    -- Check 1: watermark\n"
+            "    if __wb_at_actual ~= __wb_at_expected then __wb_at_die() end\n"
+            "    -- Check 2: builtins must be native C (Lua-wrapped = hooked by logger)\n"
+            "    local __wb_fns = {\n"
+            "        type, pcall, rawget, rawset, pairs, ipairs, next, select,\n"
+            "        getmetatable, setmetatable, tostring, tonumber, error, assert, xpcall, print\n"
+            "    }\n"
+            "    for _, f in ipairs(__wb_fns) do\n"
+            "        if not __wb_at_is_c(f) then __wb_at_die() end\n"
             "    end\n"
-            "    -- Check 2: global environment dumpers (getgenv / getrenv — executor-only)\n"
-            "    if getgenv ~= nil or getrenv ~= nil then\n"
-            "        while true do end\n"
+            "    -- Check 3: executor/logger APIs — Lua-wrapped = logger sitting on top\n"
+            "    local __wb_ok_ev, __wb_ev = pcall(function()\n"
+            "        return (getfenv and getfenv(0)) or _G\n"
+            "    end)\n"
+            "    if __wb_ok_ev and type(__wb_ev) == 'table' then\n"
+            "        local __wb_names = {\n"
+            "            'hookfunction', 'hookmetamethod', 'newcclosure', 'replaceclosure',\n"
+            "            'getrawmetatable', 'getgenv', 'getrenv', 'getsenv', 'getscriptenv',\n"
+            "            'getscriptbytecode', 'decompile', 'getscriptclosure', 'getscripthash',\n"
+            "            'setreadonly', 'isexecutorclosure', 'checkcaller',\n"
+            "            'dumpstring', 'make_writeable'\n"
+            "        }\n"
+            "        for _, name in ipairs(__wb_names) do\n"
+            "            local v = rawget(__wb_ev, name)\n"
+            "            if type(v) == 'function' and not __wb_at_is_c(v) then\n"
+            "                __wb_at_die()\n"
+            "            end\n"
+            "        end\n"
             "    end\n"
-            "    -- Check 3: script environment dumpers (getsenv / getscriptenv — executor-only)\n"
-            "    if getsenv ~= nil or getscriptenv ~= nil then\n"
-            "        while true do end\n"
+            "    -- Check 4: debug hook must be clear\n"
+            "    local __wb_dbg = debug\n"
+            "    if __wb_dbg ~= nil then\n"
+            "        local sh, gh = __wb_dbg.sethook, __wb_dbg.gethook\n"
+            "        if type(sh) == 'function' and type(gh) == 'function' then\n"
+            "            pcall(sh)\n"
+            "            if gh() ~= nil then __wb_at_die() end\n"
+            "        end\n"
             "    end\n"
-            "    -- Check 4: metatable dumper — getrawmetatable bypasses __index/__newindex\n"
-            "    if getrawmetatable ~= nil then\n"
-            "        while true do end\n"
+            "    -- Check 5: traceback must not contain logger signatures\n"
+            "    local __wb_ok_tb, __wb_tb = pcall(function()\n"
+            "        if __wb_dbg and __wb_dbg.traceback then\n"
+            "            return __wb_dbg.traceback('WB_PROBE')\n"
+            "        end\n"
+            "    end)\n"
+            "    if __wb_ok_tb and type(__wb_tb) == 'string' then\n"
+            "        if string.find(__wb_tb, 'httplog', 1, true)\n"
+            "            or string.find(__wb_tb, 'dumper', 1, true)\n"
+            "            or string.find(__wb_tb, '69ms', 1, true) then\n"
+            "            __wb_at_die()\n"
+            "        end\n"
             "    end\n"
-            "    -- Check 5: connection/closure loggers (getconnections / getcallbackvalue)\n"
-            "    if getconnections ~= nil or getcallbackvalue ~= nil then\n"
-            "        while true do end\n"
+            "    -- Check 6: Roblox typeof sanity\n"
+            "    local __wb_ok_g, __wb_g = pcall(function() return game end)\n"
+            "    if __wb_ok_g and __wb_g ~= nil then\n"
+            "        local ot, tn = pcall(typeof, __wb_g)\n"
+            "        if ot and type(tn) == 'string' and tn ~= 'Instance' then __wb_at_die() end\n"
             "    end\n"
-            "    -- Check 6: bytecode/constant extractors\n"
-            "    if getscriptbytecode ~= nil or decompile ~= nil then\n"
-            "        while true do end\n"
+            "    local __wb_ok_w, __wb_w = pcall(function() return workspace end)\n"
+            "    if __wb_ok_w and __wb_w ~= nil then\n"
+            "        local ot2, tn2 = pcall(typeof, __wb_w)\n"
+            "        if ot2 and type(tn2) == 'string' and tn2 ~= 'Instance' then __wb_at_die() end\n"
             "    end\n"
-            "    -- Check 7: print identity — must not be replaced between capture\n"
+            "    -- Check 7: _G / fenv metatable integrity\n"
+            "    if getmetatable(_G) ~= nil then __wb_at_die() end\n"
+            "    local __wb_ok_fe, __wb_fe = pcall(function() return getfenv and getfenv(0) end)\n"
+            "    if __wb_ok_fe and type(__wb_fe) == 'table' then\n"
+            "        local __wb_fe_mt = getmetatable(__wb_fe)\n"
+            "        if __wb_fe_mt == false then __wb_at_die() end\n"
+            "        if type(__wb_fe_mt) == 'table' and type(__wb_fe_mt.__index) == 'function' then\n"
+            "            local ok3, r = pcall(function() return __wb_fe_mt.__metatable end)\n"
+            "            if ok3 and r == false then __wb_at_die() end\n"
+            "        end\n"
+            "    end\n"
+            "    -- Check 8: print identity\n"
             "    local __wb_cap = print\n"
             "    local __wb_n = 0\n"
             "    for __wb_i = 1, 64 do __wb_n += __wb_i end\n"
-            "    if print ~= __wb_cap then\n"
-            "        while true do end\n"
-            "    end\n"
+            "    if print ~= __wb_cap then __wb_at_die() end\n"
             "end\n"
             "__wb_at_run()\n"
         )
