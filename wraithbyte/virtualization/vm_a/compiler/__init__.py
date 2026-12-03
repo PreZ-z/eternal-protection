@@ -69,7 +69,7 @@ class VMACompilerBackend:
                         idx += 3
                         continue
                 if self.enable_superinstructions and idx + 1 < n_blk:
-                    if self._try_fuse_pair(blk_insts[idx], blk_insts[idx + 1], raw_insts):
+                    if self._try_fuse_pair(blk_insts[idx], blk_insts[idx + 1], raw_insts, ir_consts=ir_proto.constants):
                         idx += 2
                         continue
                 self._lower_instruction(blk_insts[idx], raw_insts, call_descs)
@@ -138,6 +138,7 @@ class VMACompilerBackend:
         i1: IRInstruction,
         i2: IRInstruction,
         out: list[tuple[VMAOp, int, int, int, int | None]],
+        ir_consts=None,
     ) -> bool:
         if i1.op == IROp.LOAD_CONST and i2.op == IROp.GET_TABLE:
             (k_idx,) = i1.args
@@ -147,6 +148,36 @@ class VMACompilerBackend:
             if t1 is not None and dst2 is not None and key_reg == t1 and tbl != t1:
                 out.append((VMAOp.A_GETTBLK, dst2, tbl, k_idx, None))
                 return True
+
+        if i1.op == IROp.LOAD_CONST and i2.op == IROp.BINARY_OP:
+            (k_idx,) = i1.args
+            bin_code, lhs, rhs = i2.args
+            t1 = i1.dst
+            dst2 = i2.dst
+            if t1 is not None and dst2 is not None:
+                for src_reg, other in ((rhs, lhs), (lhs, rhs)):
+                    if src_reg == t1 and other != t1:
+                        cv = ir_consts[k_idx] if ir_consts and k_idx < len(ir_consts) else None
+                        is_num = cv is not None and cv.kind == IRConstantKind.NUMBER
+                        if bin_code == "ADD" and is_num and cv.value == 1.0:
+                            out.append((VMAOp.A_INCR, dst2, other, 0, None))
+                            return True
+                        if bin_code == "ADD" and is_num and cv.value == -1.0:
+                            out.append((VMAOp.A_DECR, dst2, other, 0, None))
+                            return True
+                        if bin_code == "ADD":
+                            out.append((VMAOp.A_ADD_K, dst2, other, k_idx, None))
+                            return True
+                        if bin_code == "MUL":
+                            out.append((VMAOp.A_MUL_K, dst2, other, k_idx, None))
+                            return True
+                        if bin_code == "EQ":
+                            out.append((VMAOp.A_EQ_K, dst2, other, k_idx, None))
+                            return True
+                        if bin_code == "NE":
+                            out.append((VMAOp.A_NEQ_K, dst2, other, k_idx, None))
+                            return True
+                        break
 
         return False
 

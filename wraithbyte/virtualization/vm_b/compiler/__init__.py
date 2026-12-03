@@ -185,6 +185,14 @@ class VMBCompilerBackend:
                     out.append((VMBOp.B_SUB_STOREL, (dst,), None))
                 elif bin_code == "MUL":
                     out.append((VMBOp.B_MUL_STOREL, (dst,), None))
+                elif bin_code == "DIV":
+                    out.append((VMBOp.B_DIV_STOREL, (dst,), None))
+                elif bin_code == "MOD":
+                    out.append((VMBOp.B_MOD_STOREL, (dst,), None))
+                elif bin_code == "POW":
+                    out.append((VMBOp.B_POW_STOREL, (dst,), None))
+                elif bin_code == "CONCAT":
+                    out.append((VMBOp.B_CONCAT_STOREL, (dst,), None))
                 else:
                     out.append((BIN_OP_TO_VMB[bin_code], (), None))
                     out.append((VMBOp.B_STOREL, (dst,), None))
@@ -196,9 +204,17 @@ class VMBCompilerBackend:
 
         elif op == IROp.UNARY_OP:
             un_code, operand = inst.args
-            out.append((VMBOp.B_LOADL, (operand,), None))
-            out.append((UN_OP_TO_VMB[un_code], (), None))
-            out.append((VMBOp.B_STOREL, (dst,), None))
+            if self.enable_superinstructions and un_code in ("NEG", "NOT", "LEN"):
+                unary_map = {
+                    "NEG": VMBOp.B_NEG_STOREL,
+                    "NOT": VMBOp.B_NOT_STOREL,
+                    "LEN": VMBOp.B_LEN_STOREL,
+                }
+                out.append((unary_map[un_code], (operand, dst), None))
+            else:
+                out.append((VMBOp.B_LOADL, (operand,), None))
+                out.append((UN_OP_TO_VMB[un_code], (), None))
+                out.append((VMBOp.B_STOREL, (dst,), None))
 
         elif op == IROp.CLOSURE:
             (child_fid,) = inst.args

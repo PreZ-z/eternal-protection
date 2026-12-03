@@ -51,6 +51,13 @@ class VMAOp(str, Enum):
     A_GETTBLK = "A_GETTBLK"
     A_SETTBLK = "A_SETTBLK"
     A_NEZERO = "A_NEZERO"
+    A_JMPNZ = "A_JMPNZ"
+    A_INCR = "A_INCR"
+    A_DECR = "A_DECR"
+    A_ADD_K = "A_ADD_K"
+    A_MUL_K = "A_MUL_K"
+    A_EQ_K = "A_EQ_K"
+    A_NEQ_K = "A_NEQ_K"
 
 
 VMA_ALL_MNEMONICS: tuple[str, ...] = tuple(op.value for op in VMAOp)

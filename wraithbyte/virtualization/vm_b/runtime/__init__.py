@@ -478,4 +478,20 @@ end
             return f"{i}local b = S[sp]; local a = S[sp - 1]; S[sp], S[sp - 1] = nil, nil; sp -= 2; L[inst[{k_u1}]] = a - b"
         if mnem == VMBOp.B_MUL_STOREL:
             return f"{i}local b = S[sp]; local a = S[sp - 1]; S[sp], S[sp - 1] = nil, nil; sp -= 2; L[inst[{k_u1}]] = a * b"
+        if mnem == VMBOp.B_DIV_STOREL:
+            return f"{i}local b = S[sp]; local a = S[sp - 1]; S[sp], S[sp - 1] = nil, nil; sp -= 2; L[inst[{k_u1}]] = a / b"
+        if mnem == VMBOp.B_MOD_STOREL:
+            return f"{i}local b = S[sp]; local a = S[sp - 1]; S[sp], S[sp - 1] = nil, nil; sp -= 2; L[inst[{k_u1}]] = a % b"
+        if mnem == VMBOp.B_POW_STOREL:
+            return f"{i}local b = S[sp]; local a = S[sp - 1]; S[sp], S[sp - 1] = nil, nil; sp -= 2; L[inst[{k_u1}]] = a ^ b"
+        if mnem == VMBOp.B_CONCAT_STOREL:
+            return f"{i}local b = S[sp]; local a = S[sp - 1]; S[sp], S[sp - 1] = nil, nil; sp -= 2; L[inst[{k_u1}]] = a .. b"
+        if mnem == VMBOp.B_NEG_STOREL:
+            return f"{i}L[inst[{k_u2}]] = -L[inst[{k_u1}]]"
+        if mnem == VMBOp.B_NOT_STOREL:
+            return f"{i}L[inst[{k_u2}]] = not L[inst[{k_u1}]]"
+        if mnem == VMBOp.B_LEN_STOREL:
+            return f"{i}L[inst[{k_u2}]] = #L[inst[{k_u1}]]"
+        if mnem == VMBOp.B_GETENV_STOREL:
+            return f"{i}L[inst[{k_u2}]] = env[consts[inst[{k_u1}]]]"
         raise ValueError(f"Unhandled VMBOp {mnem}")

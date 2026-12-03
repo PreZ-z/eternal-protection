@@ -28,7 +28,7 @@ class VMARuntimeGenerator:
         s0, s1, s2 = slot_keys[p0], slot_keys[p1], slot_keys[p2]
 
         pa = layout.proto_a_keys
-        dispatch_chain = cls._build_handler_idx_dispatch(profile.handler_shuffle, layout, indent="            ")
+        handler_table = cls._build_handler_table(profile.handler_shuffle, layout, indent="    ")
 
         return f"""
 local WB1A_B85 = [=======[{b85_payload}]=======]
@@ -261,16 +261,43 @@ local function vma_execute(proto, upvals, env, Bridge, ...)
     local consts = proto[{pa[6]}]
     local call_descs = proto[{pa[7]}]
     local pc = 1
-
+    local _vma_ret = {{}}
+    local vma_h = {{}}
+{handler_table}
     while true do
         local inst = insts[pc]
         pc += 1
-        local op = inst[{k_op}]
-        local h_idx = VMA_DISPATCH[op]
-{dispatch_chain}
+        local np = vma_h[VMA_DISPATCH[inst[{k_op}]]](inst)
+        if np then
+            if np == 0 then break end
+            pc = np
+        end
     end
+    return _wb_unpack(_vma_ret[1], 1, _vma_ret[2])
 end
 """
+
+    @classmethod
+    def _build_handler_table(
+        cls,
+        handler_shuffle: tuple[str, ...],
+        layout: OpaqueRuntimeLayout,
+        indent: str = "    ",
+    ) -> str:
+        if not handler_shuffle:
+            return ""
+        lines: list[str] = []
+        for i, mnem_str in enumerate(handler_shuffle):
+            h_idx = i + 1
+            try:
+                mnem = VMAOp(mnem_str)
+            except ValueError:
+                continue
+            body = cls._handler_body(mnem, layout, indent + "    ", for_ft=True)
+            lines.append(f"{indent}vma_h[{h_idx}] = function(inst)")
+            lines.append(body)
+            lines.append(f"{indent}end")
+        return "\n".join(lines)
 
     @classmethod
     def _build_handler_idx_dispatch(
@@ -296,7 +323,7 @@ end
         return "\n".join(lines) + f"\n{indent}end"
 
     @classmethod
-    def _handler_body(cls, mnem: VMAOp, layout: OpaqueRuntimeLayout, ind: str) -> str:
+    def _handler_body(cls, mnem: VMAOp, layout: OpaqueRuntimeLayout, ind: str, for_ft: bool = False) -> str:
         _, k_a, k_b, k_c = layout.vma_inst_perm
         uv_k = layout.upval_val_key
         t_tag = layout.tuple_tag_key
@@ -387,10 +414,16 @@ end
         if mnem == VMAOp.A_LEN:
             return f"{ind}R[inst[{k_a}]] = #R[inst[{k_b}]]"
         if mnem == VMAOp.A_JMP:
+            if for_ft:
+                return f"{ind}return inst[{k_b}]"
             return f"{ind}pc = inst[{k_b}]"
         if mnem == VMAOp.A_JMPTRUE:
+            if for_ft:
+                return f"{ind}if R[inst[{k_a}]] then return inst[{k_b}] end"
             return f"{ind}if R[inst[{k_a}]] then pc = inst[{k_b}] end"
         if mnem == VMAOp.A_JMPFALSE:
+            if for_ft:
+                return f"{ind}if not R[inst[{k_a}]] then return inst[{k_b}] end"
             return f"{ind}if not R[inst[{k_a}]] then pc = inst[{k_b}] end"
         if mnem == VMAOp.A_CLOSURE:
             return f"{ind}R[inst[{k_a}]] = Bridge[3](inst[{k_b}], R, cells, upvals)"
@@ -429,6 +462,13 @@ end
                 f"{ind}R[inst[{k_a}]], R[inst[{k_a}] + 1], R[inst[{k_a}] + 2] = f, s, c"
             )
         if mnem == VMAOp.A_RET:
+            if for_ft:
+                return (
+                    f"{ind}local cd = call_descs[inst[{k_b}]]\n"
+                    f"{ind}local rvals, nret = Bridge[1](R, cd[{cd_a}], cd[{cd_n}], inst[{k_c}] == 1)\n"
+                    f"{ind}_vma_ret[1] = rvals; _vma_ret[2] = nret\n"
+                    f"{ind}return 0"
+                )
             return (
                 f"{ind}local cd = call_descs[inst[{k_b}]]\n"
                 f"{ind}local rvals, nret = Bridge[1](R, cd[{cd_a}], cd[{cd_n}], inst[{k_c}] == 1)\n"
@@ -444,4 +484,60 @@ end
             return f"{ind}R[inst[{k_a}]][consts[inst[{k_b}]]] = R[inst[{k_c}]]"
         if mnem == VMAOp.A_NEZERO:
             return f"{ind}R[inst[{k_a}]] = (R[inst[{k_b}]] ~= 0)"
+        if mnem == VMAOp.A_JMPNZ:
+            if for_ft:
+                return f"{ind}if R[inst[{k_a}]] ~= 0 then return inst[{k_b}] end"
+            return f"{ind}if R[inst[{k_a}]] ~= 0 then pc = inst[{k_b}] end"
+        if mnem == VMAOp.A_INCR:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] + 1"
+        if mnem == VMAOp.A_DECR:
+            return f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] - 1"
+        if mnem == VMAOp.A_ADD_K:
+            return (
+                f"{ind}local ck = consts[inst[{k_c}]]\n"
+                f"{ind}if _wb_type(ck) == _wb_str_tbl then\n"
+                f"{ind}    local enc, fk, cs = ck[1][2], ck[1][3], ck[1][4]\n"
+                f"{ind}    local chars = {{}}\n"
+                f"{ind}    for j = 0, 7 do chars[j+1] = _wb_char(_wb_bxor(enc[j+1], _wb_band(fk + j*cs, 255))) end\n"
+                f"{ind}    ck = _wb_unpack_f(_wb_str_f64_le, _wb_concat(chars))\n"
+                f"{ind}    consts[inst[{k_c}]] = ck\n"
+                f"{ind}end\n"
+                f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] + ck"
+            )
+        if mnem == VMAOp.A_MUL_K:
+            return (
+                f"{ind}local ck = consts[inst[{k_c}]]\n"
+                f"{ind}if _wb_type(ck) == _wb_str_tbl then\n"
+                f"{ind}    local enc, fk, cs = ck[1][2], ck[1][3], ck[1][4]\n"
+                f"{ind}    local chars = {{}}\n"
+                f"{ind}    for j = 0, 7 do chars[j+1] = _wb_char(_wb_bxor(enc[j+1], _wb_band(fk + j*cs, 255))) end\n"
+                f"{ind}    ck = _wb_unpack_f(_wb_str_f64_le, _wb_concat(chars))\n"
+                f"{ind}    consts[inst[{k_c}]] = ck\n"
+                f"{ind}end\n"
+                f"{ind}R[inst[{k_a}]] = R[inst[{k_b}]] * ck"
+            )
+        if mnem == VMAOp.A_EQ_K:
+            return (
+                f"{ind}local ck = consts[inst[{k_c}]]\n"
+                f"{ind}if _wb_type(ck) == _wb_str_tbl then\n"
+                f"{ind}    local enc, fk, cs = ck[1][2], ck[1][3], ck[1][4]\n"
+                f"{ind}    local chars = {{}}\n"
+                f"{ind}    for j = 0, 7 do chars[j+1] = _wb_char(_wb_bxor(enc[j+1], _wb_band(fk + j*cs, 255))) end\n"
+                f"{ind}    ck = _wb_unpack_f(_wb_str_f64_le, _wb_concat(chars))\n"
+                f"{ind}    consts[inst[{k_c}]] = ck\n"
+                f"{ind}end\n"
+                f"{ind}R[inst[{k_a}]] = (R[inst[{k_b}]] == ck)"
+            )
+        if mnem == VMAOp.A_NEQ_K:
+            return (
+                f"{ind}local ck = consts[inst[{k_c}]]\n"
+                f"{ind}if _wb_type(ck) == _wb_str_tbl then\n"
+                f"{ind}    local enc, fk, cs = ck[1][2], ck[1][3], ck[1][4]\n"
+                f"{ind}    local chars = {{}}\n"
+                f"{ind}    for j = 0, 7 do chars[j+1] = _wb_char(_wb_bxor(enc[j+1], _wb_band(fk + j*cs, 255))) end\n"
+                f"{ind}    ck = _wb_unpack_f(_wb_str_f64_le, _wb_concat(chars))\n"
+                f"{ind}    consts[inst[{k_c}]] = ck\n"
+                f"{ind}end\n"
+                f"{ind}R[inst[{k_a}]] = (R[inst[{k_b}]] ~= ck)"
+            )
         raise ValueError(f"Unhandled VMAOp {mnem}")
