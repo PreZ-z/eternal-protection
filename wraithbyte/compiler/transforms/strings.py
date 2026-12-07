@@ -237,6 +237,25 @@ class ShardedStringVaultTransform:
         self._frag_index[chunk] = fid
         return fid
 
+    @staticmethod
+    def _bytes_to_lua_str(bs: list[int]) -> str:
+        out = ['"']
+        for b in bs:
+            if b == 0x22:
+                out.append('\\"')
+            elif b == 0x5C:
+                out.append('\\\\')
+            elif b == 0x0A:
+                out.append('\\n')
+            elif b == 0x0D:
+                out.append('\\r')
+            elif 0x20 <= b < 0x7F:
+                out.append(chr(b))
+            else:
+                out.append(f'\\{b:03d}')
+        out.append('"')
+        return ''.join(out)
+
     def _encrypt_fragment(self, raw: bytes, shard_idx: int, slot_salt: int) -> tuple[list[int], int]:
         mult_k, add_k, rot_k, iv_k = self._shard_keys[shard_idx]
         st = (iv_k ^ (slot_salt & 0xFF)) & 0xFF
@@ -264,7 +283,7 @@ class ShardedStringVaultTransform:
             steps: list[tuple[int, int]] = []
             while pos < len(raw):
                 rem = len(raw) - pos
-                clen = rem if rem <= 3 else self.drbg.rand_range(2, min(6, rem) + 1)
+                clen = rem if rem <= 8 else self.drbg.rand_range(4, min(16, rem) + 1)
                 fid = self._intern_fragment(raw[pos : pos + clen])
                 mask = self.drbg.rand_range(1, 32000)
                 steps.append((fid ^ mask ^ (self._vk_id & 0x7FF), mask))
@@ -288,16 +307,16 @@ class ShardedStringVaultTransform:
         shard_strs: list[str] = []
         for sh_list in shards:
             entries = [
-                "{{" + ",".join(str(b) for b in arr) + f"}},{salt},{mac}}}"
+                "{" + self._bytes_to_lua_str(arr) + f",{salt},{mac}}}"
                 for arr, salt, mac in sh_list
             ]
             shard_strs.append("{" + ",".join(entries) + "}")
         shards_luau = "{" + ",".join(shard_strs) + "}"
 
-        floc_luau = "{" + ",".join(f"{{{sh_i},{sl_i}}}" for sh_i, sl_i in frag_loc_map) + "}"
+        floc_luau = "{" + ",".join(str((sh_i - 1) * 65536 + (sl_i - 1)) for sh_i, sl_i in frag_loc_map) + "}"
         rec_strs: list[str] = []
         for steps in recipes:
-            st_s = ",".join(f"{{{m_id},{msk}}}" for m_id, msk in steps)
+            st_s = ",".join(str(m_id * 32768 + msk) for m_id, msk in steps)
             rec_strs.append("{" + st_s + "}")
         recipes_luau = "{" + ",".join(rec_strs) + "}"
 
@@ -316,6 +335,11 @@ class ShardedStringVaultTransform:
         inv_sbox_luau = "{[0]=" + str(masked_isbox[0]) + "," + ",".join(str(masked_isbox[i]) for i in range(1, 256)) + "}"
 
         luau_src = f"""
+local _bxor = bit32.bxor
+local _band = bit32.band
+local _bor = bit32.bor
+local _brs = bit32.rshift
+local _bls = bit32.lshift
 local _wb_v_shards = {shards_luau}
 local _wb_v_floc = {floc_luau}
 local _wb_v_recipes = {recipes_luau}
@@ -323,39 +347,6 @@ local _wb_v_keys = {keys_luau}
 local _wb_v_isbox = {inv_sbox_luau}
 local _wb_v_fcache = {{}}
 local _wb_v_scache = {{}}
-local _wb_v_nx = {{}}
-for _a = 0, 15 do
-    local _r = {{}}
-    for _b = 0, 15 do
-        local _x, _y, _v, _p = _a, _b, 0, 1
-        for _ = 1, 4 do
-            if (_x % 2) ~= (_y % 2) then _v += _p end
-            _x //= 2
-            _y //= 2
-            _p *= 2
-        end
-        _r[_b] = _v
-    end
-    _wb_v_nx[_a] = _r
-end
-local _wb_v_p2 = {{ [0] = 1 }}
-for _i = 1, 16 do _wb_v_p2[_i] = _wb_v_p2[_i - 1] * 2 end
-local function _wb_v_xor2(a, b)
-    local x = a % 4294967296
-    local y = b % 4294967296
-    local res, mul = 0, 1
-    for _ = 1, 8 do
-        local nx, ny = x % 16, y % 16
-        res += _wb_v_nx[nx][ny] * mul
-        x = (x - nx) / 16
-        y = (y - ny) / 16
-        mul *= 16
-    end
-    return res
-end
-local function _wb_v_xor3(a, b, c)
-    return _wb_v_xor2(_wb_v_xor2(a, b), c)
-end
 local _wb_vk0, _wb_vk1, _wb_vkid = 0, 0, 0
 do
     local _t0 = type(0)
@@ -388,35 +379,32 @@ do
 end
 local function _wb_v_getf(fid)
     local fhit = _wb_v_fcache[fid]
-    if fhit ~= nil then
-        return fhit
-    end
+    if fhit ~= nil then return fhit end
     local loc = _wb_v_floc[fid]
-    if not loc then
-        return buffer.readstring(buffer.create(0), 0, 0)
-    end
-    local sh_i = loc[1]
-    local item = _wb_v_shards[sh_i][loc[2]]
+    if not loc then return "" end
+    local sh_i = loc // 65536 + 1
+    local sl_i = loc % 65536 + 1
+    local item = _wb_v_shards[sh_i][sl_i]
     local arr, salt, exp_mac = item[1], item[2], item[3]
     local k = _wb_v_keys[sh_i]
-    local m_k = _wb_v_xor2(k[1], _wb_vk0)
-    local a_k = _wb_v_xor2(k[2], _wb_vk1)
-    local r_k = _wb_v_xor2(k[3], _wb_vk0 % 8)
-    local iv_k = _wb_v_xor2(k[4], _wb_vk1)
-    local st = _wb_v_xor2(iv_k, salt % 256) % 256
-    local mac = _wb_v_xor3({self._mac_iv}, salt, (sh_i - 1) * 4099)
+    local m_k = _bxor(k[1], _wb_vk0)
+    local a_k = _bxor(k[2], _wb_vk1)
+    local r_k = _bxor(k[3], _wb_vk0 % 8)
+    local iv_k = _bxor(k[4], _wb_vk1)
+    local st = _bxor(iv_k, salt % 256) % 256
+    local mac = _bxor(_bxor({self._mac_iv}, salt), (sh_i - 1) * 4099)
     local alen = #arr
     local bf = buffer.create(alen)
     for i = 1, alen do
-        local ct = arr[i]
+        local ct = string.byte(arr, i)
         local ks = (st * m_k + a_k + (i - 1) * 19) % 256
         local r = (r_k + (i - 1) + (st % 4)) % 8
         local unadd = (ct - st) % 256
-        local unrot = if r == 0 then unadd else (((unadd - (unadd % _wb_v_p2[r])) / _wb_v_p2[r]) + ((unadd * _wb_v_p2[8 - r]) % 256)) % 256
-        local b = _wb_v_xor2(_wb_v_isbox[_wb_v_xor2(unrot, ks)], _wb_vk1)
+        local unrot = _band(_bor(_brs(unadd, r), _bls(unadd, 8 - r)), 0xFF)
+        local b = _bxor(_wb_v_isbox[_bxor(unrot, ks)], _wb_vk1)
         buffer.writeu8(bf, i - 1, b)
-        st = _wb_v_xor3(st, ct, (b * 7 + (i - 1) + 3) % 256) % 256
-        local x = _wb_v_xor3(mac, b, ct * 256)
+        st = _bxor(_bxor(st, ct), (b * 7 + (i - 1) + 3) % 256) % 256
+        local x = _bxor(_bxor(mac, b), ct * 256)
         local xlo = x % 65536
         local xhi = (x - xlo) / 65536
         local lo = xlo * {self._mac_mlo}
@@ -425,7 +413,7 @@ local function _wb_v_getf(fid)
     end
     if mac ~= exp_mac then
         buffer.fill(bf, 0, 0)
-        return buffer.readstring(buffer.create(0), 0, 0)
+        return ""
     end
     local fstr = buffer.readstring(bf, 0, alen)
     buffer.fill(bf, 0, 0)
@@ -435,25 +423,22 @@ end
 local function {self._fn_name}(m_arg, c_salt)
     local idx = m_arg - c_salt * {self._arg_mult} - _wb_vkid
     local hit = _wb_v_scache[idx]
-    if hit ~= nil then
-        return hit
-    end
+    if hit ~= nil then return hit end
     local rec = _wb_v_recipes[idx]
-    if not rec then
-        return buffer.readstring(buffer.create(0), 0, 0)
-    end
+    if not rec then return "" end
     local nrec = #rec
     if nrec == 0 then
-        local emp = buffer.readstring(buffer.create(0), 0, 0)
-        _wb_v_scache[idx] = emp
-        return emp
+        _wb_v_scache[idx] = ""
+        return ""
     end
     local vmask = _wb_vkid % 2048
     local parts = {{}}
     local tot = 0
     for i = 1, nrec do
         local step = rec[i]
-        local ps = _wb_v_getf(_wb_v_xor3(step[1], step[2], vmask))
+        local smsk = step % 32768
+        local sfid = (step - smsk) / 32768
+        local ps = _wb_v_getf(_bxor(_bxor(sfid, smsk), vmask))
         parts[i] = ps
         tot += #ps
     end
