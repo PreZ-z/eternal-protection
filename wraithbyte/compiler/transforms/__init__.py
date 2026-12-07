@@ -27,7 +27,7 @@ class ASTObfuscationConfig:
     enable_renamer: bool = True
     renaming_style: RenamingStyle = RenamingStyle.MANGLED_COMPACT
     minify: bool = True
-    mba_depth: int = 2
+    mba_depth: int = 1
     predicate_density: float = 0.25
     dead_code_density: float = 0.20
 

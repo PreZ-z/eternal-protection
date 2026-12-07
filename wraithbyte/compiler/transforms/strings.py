@@ -48,6 +48,9 @@ def _extract_outer_iife(program: Program) -> tuple[ReturnStmt, CallExpr, int, Fu
 
 
 class ShardedStringVaultTransform:
+    MIN_UNIQUE_STRINGS = 16
+    MIN_TOTAL_BYTES = 256
+
     def __init__(
         self,
         seed: bytes,
@@ -105,13 +108,19 @@ class ShardedStringVaultTransform:
         self._vk_id = ((ulo % 997) + w2 + xr + refl) % 4093 + 173
         self._arg_mult = self.drbg.rand_range(53, 293)
 
+    def _below_threshold(self) -> bool:
+        if len(self._strings) < self.MIN_UNIQUE_STRINGS:
+            return True
+        total = sum(len(s.encode("utf-8")) for s in self._strings)
+        return total < self.MIN_TOTAL_BYTES
+
     def transform_program(self, program: Program) -> Program:
         iife = _extract_outer_iife(program)
         if iife is not None:
             ret, call, parens, fn = iife
             desugared_body = self._desugar_interpolated_block(fn.body)
             rewritten_body = self._rewrite_strings_block(desugared_body)
-            if not self._strings:
+            if not self._strings or self._below_threshold():
                 return program
             vault_stmts = self._build_vault_prelude_stmts()
             merged_body = Block(
@@ -135,7 +144,7 @@ class ShardedStringVaultTransform:
 
         desugared_body = self._desugar_interpolated_block(program.body)
         rewritten_body = self._rewrite_strings_block(desugared_body)
-        if not self._strings:
+        if not self._strings or self._below_threshold():
             return program
 
         vault_stmts = self._build_vault_prelude_stmts()
