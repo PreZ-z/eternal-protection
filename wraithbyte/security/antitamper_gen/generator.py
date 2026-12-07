@@ -81,7 +81,7 @@ def _estimate_discrete_overlap(
 
 
 class PolymorphicAntiTamperGenerator:
-    MAX_REGENERATION_ATTEMPTS = 48
+    MAX_REGENERATION_ATTEMPTS = 256
 
     @classmethod
     def synthesize_plan(
@@ -281,7 +281,7 @@ class PolymorphicAntiTamperGenerator:
         master_seed: bytes,
         deterministic: bool = True,
         registry: AntiTamperDiversityRegistry | None = None,
-        strict_reject: bool = False,
+        strict_reject: bool = True,
         max_attempts: int | None = None,
         embed_delta: bool = True,
     ) -> AntiTamperBuildReport:

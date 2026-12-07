@@ -3,7 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
+import threading
 from collections import Counter
+from pathlib import Path
 
 from wraithbyte.compiler.ast import (
     ASTNode,
@@ -729,31 +732,201 @@ class ArchitectureDiversityValidator:
         return round(0.35 * stmt_cos + 0.35 * deg_sim + 0.15 * cc_sim + 0.15 * idx_sim, 6)
 
 
+_FP_STORE_VERSION = 2
+_DEFAULT_REGISTRY_PATH = Path.home() / ".wraithbyte" / "antitamper_registry.json"
+
+
+def _fp_to_dict(fp: AntiTamperArchitectureFingerprint) -> dict:
+    return {
+        "hash": fp.fingerprint_sha256,
+        "state_layout": fp.state_layout.value,
+        "lane_count": fp.lane_count,
+        "state_passing_mode": fp.state_passing_mode,
+        "fp_algo": fp.fingerprint_algo.value,
+        "mix2_algo": fp.secondary_mixer_algo.value,
+        "digest": fp.digest_engine.value,
+        "lit_codec": fp.literal_codec.value,
+        "failure": fp.failure_mode.value,
+        "guardian": fp.guardian_mode.value,
+        "fusion_prof": fp.check_fusion_profile.value,
+        "call_topo": fp.call_topology.value,
+        "cf_style": fp.cf_style.value,
+        "coupling": fp.group_coupling.value,
+        "group_count": fp.group_count,
+        "group_partition_sizes": list(fp.group_partition_sizes),
+        "active_domain_variants": [list(x) for x in fp.active_domain_variants],
+        "optional_domains": list(fp.optional_domains),
+        "ordered_probe_schedule": [list(x) for x in fp.ordered_probe_schedule],
+        "check_fusion_counts": list(fp.check_fusion_counts),
+        "cf_stmt_counts": [list(x) for x in fp.control_flow.statement_counts],
+        "cf_cc": fp.control_flow.cyclomatic_complexity,
+        "cf_nest": fp.control_flow.max_nesting_depth,
+        "cf_while": fp.control_flow.while_count,
+        "cf_repeat": fp.control_flow.repeat_count,
+        "cf_nfor": fp.control_flow.numeric_for_count,
+        "cf_gfor": fp.control_flow.generic_for_count,
+        "cg_named": fp.call_graph.named_function_count,
+        "cg_anon": fp.call_graph.anonymous_closure_count,
+        "cg_edges": fp.call_graph.internal_call_edges,
+        "cg_depth": fp.call_graph.dag_depth,
+        "df_upv": fp.data_flow.upvalue_binding_edges,
+        "df_idx": fp.data_flow.index_access_count,
+        "df_calls": fp.data_flow.call_site_count,
+    }
+
+
 class AntiTamperDiversityRegistry:
+    STRICT_MAX_SIMILARITY = 0.54
+
     def __init__(
         self,
-        max_similarity: float = ArchitectureDiversityValidator.DEFAULT_MAX_SIMILARITY,
-        window_size: int = 64,
+        max_similarity: float = STRICT_MAX_SIMILARITY,
+        window_size: int = 256,
         allow_deterministic_seed_replay: bool = True,
+        persist_path: Path | str | None = _DEFAULT_REGISTRY_PATH,
     ) -> None:
         self.max_similarity = max_similarity
         self.window_size = window_size
         self.allow_deterministic_seed_replay = allow_deterministic_seed_replay
+        self.persist_path: Path | None = Path(persist_path) if persist_path is not None else None
         self._history: list[tuple[bytes | None, AntiTamperArchitectureFingerprint]] = []
         self._seed_attempt_cache: dict[bytes, int] = {}
+        self._all_seen_hashes: set[str] = set()
+        self._lock = threading.Lock()
+        if self.persist_path is not None:
+            self._load_from_disk()
 
     @property
     def fingerprints(self) -> tuple[AntiTamperArchitectureFingerprint, ...]:
         return tuple(fp for _, fp in self._history)
 
+    @property
+    def total_recorded(self) -> int:
+        return len(self._all_seen_hashes)
+
     def clear(self) -> None:
-        self._history.clear()
-        self._seed_attempt_cache.clear()
+        with self._lock:
+            self._history.clear()
+            self._seed_attempt_cache.clear()
+            self._all_seen_hashes.clear()
 
     def cached_attempt_for_seed(self, seed_key: bytes, deterministic: bool) -> int | None:
         if deterministic and self.allow_deterministic_seed_replay:
             return self._seed_attempt_cache.get(seed_key)
         return None
+
+    def _load_from_disk(self) -> None:
+        if self.persist_path is None or not self.persist_path.exists():
+            return
+        try:
+            raw = self.persist_path.read_text(encoding="utf-8")
+            data = json.loads(raw)
+            if not isinstance(data, dict) or data.get("version") not in (1, _FP_STORE_VERSION):
+                return
+            for h in data.get("all_hashes", []):
+                if isinstance(h, str) and len(h) == 64:
+                    self._all_seen_hashes.add(h)
+            from wraithbyte.security.antitamper_gen.models import (
+                CallGraphTopology, CheckFusionProfile, ConstantExpressionMode,
+                ControlFlowStyle, DigestEngineFamily, FailureResponseMode,
+                FingerprintAlgorithm, GuardianCombinatorMode, IdentifierGrammar,
+                InterGroupCoupling, LiteralEncodingStrategy, StateLayoutStrategy,
+            )
+            for entry in data.get("recent_full", []):
+                try:
+                    fp = self._dict_to_fp(entry)
+                    self._history.append((None, fp))
+                except Exception:
+                    pass
+            for sk_hex, attempt in data.get("seed_cache", {}).items():
+                try:
+                    self._seed_attempt_cache[bytes.fromhex(sk_hex)] = attempt
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _save_to_disk(self) -> None:
+        if self.persist_path is None:
+            return
+        try:
+            self.persist_path.parent.mkdir(parents=True, exist_ok=True)
+            recent_full = [_fp_to_dict(fp) for _, fp in self._history[-self.window_size:]]
+            seed_cache = {k.hex(): v for k, v in self._seed_attempt_cache.items()}
+            payload = {
+                "version": _FP_STORE_VERSION,
+                "total_builds": len(self._all_seen_hashes),
+                "all_hashes": sorted(self._all_seen_hashes),
+                "recent_full": recent_full,
+                "seed_cache": seed_cache,
+            }
+            tmp = self.persist_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+            tmp.replace(self.persist_path)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _dict_to_fp(d: dict) -> AntiTamperArchitectureFingerprint:
+        from wraithbyte.security.antitamper_gen.models import (
+            ASTControlFlowMetrics, ASTDataFlowMetrics,
+            CallGraphTopology, CheckFusionProfile, ControlFlowStyle,
+            DigestEngineFamily, FailureResponseMode, FingerprintAlgorithm,
+            FunctionDependencyMetrics, GuardianCombinatorMode, InterGroupCoupling,
+            LiteralEncodingStrategy, StateLayoutStrategy,
+        )
+        return AntiTamperArchitectureFingerprint(
+            fingerprint_sha256=d["hash"],
+            state_layout=StateLayoutStrategy(d["state_layout"]),
+            lane_count=d["lane_count"],
+            state_passing_mode=d["state_passing_mode"],
+            fingerprint_algo=FingerprintAlgorithm(d["fp_algo"]),
+            secondary_mixer_algo=FingerprintAlgorithm(d["mix2_algo"]),
+            digest_engine=DigestEngineFamily(d["digest"]),
+            literal_codec=LiteralEncodingStrategy(d["lit_codec"]),
+            failure_mode=FailureResponseMode(d["failure"]),
+            guardian_mode=GuardianCombinatorMode(d["guardian"]),
+            check_fusion_profile=CheckFusionProfile(d["fusion_prof"]),
+            call_topology=CallGraphTopology(d["call_topo"]),
+            cf_style=ControlFlowStyle(d["cf_style"]),
+            group_coupling=InterGroupCoupling(d["coupling"]),
+            group_count=d["group_count"],
+            group_partition_sizes=tuple(d["group_partition_sizes"]),
+            active_domain_variants=tuple(tuple(x) for x in d["active_domain_variants"]),
+            optional_domains=tuple(d["optional_domains"]),
+            ordered_probe_schedule=tuple(tuple(x) for x in d["ordered_probe_schedule"]),
+            check_fusion_counts=tuple(d["check_fusion_counts"]),
+            witness_binding_channels=(),
+            control_flow=ASTControlFlowMetrics(
+                statement_counts=tuple(tuple(x) for x in d.get("cf_stmt_counts", [])),
+                while_count=d.get("cf_while", 0),
+                repeat_count=d.get("cf_repeat", 0),
+                numeric_for_count=d.get("cf_nfor", 0),
+                generic_for_count=d.get("cf_gfor", 0),
+                if_count=0,
+                do_count=0,
+                cyclomatic_complexity=d.get("cf_cc", 0),
+                max_nesting_depth=d.get("cf_nest", 0),
+            ),
+            data_flow=ASTDataFlowMetrics(
+                local_symbol_count=0,
+                mutated_local_count=0,
+                captured_local_count=0,
+                upvalue_binding_edges=d.get("df_upv", 0),
+                multi_return_flows=0,
+                index_access_count=d.get("df_idx", 0),
+                call_site_count=d.get("df_calls", 0),
+                estimated_def_use_depth=0,
+                state_passing_mode=d.get("state_passing_mode", ""),
+            ),
+            call_graph=FunctionDependencyMetrics(
+                named_function_count=d.get("cg_named", 0),
+                anonymous_closure_count=d.get("cg_anon", 0),
+                internal_call_edges=d.get("cg_edges", 0),
+                degree_sequence=(),
+                dag_depth=d.get("cg_depth", 0),
+            ),
+        )
 
     def evaluate_candidate(
         cls_self,
@@ -781,12 +954,19 @@ class AntiTamperDiversityRegistry:
         if sum(candidate.check_fusion_counts) < 20:
             reasons.append("insufficient_integrity_checks")
 
+        if candidate.fingerprint_sha256 in cls_self._all_seen_hashes:
+            reasons.append("identical_architecture_fingerprint")
+
         max_sim = 0.0
         nearest: SimilarityBreakdown | None = None
-        recent = cls_self._history[-cls_self.window_size :]
+        recent = cls_self._history[-cls_self.window_size:]
 
         for rec_seed, prior_fp in recent:
             if deterministic and cls_self.allow_deterministic_seed_replay and seed_key is not None and rec_seed == seed_key:
+                continue
+            if prior_fp.fingerprint_sha256 == candidate.fingerprint_sha256:
+                if "identical_architecture_fingerprint" not in reasons:
+                    reasons.append("identical_architecture_fingerprint")
                 continue
             bd = ArchitectureDiversityValidator.compute_similarity(candidate, prior_fp)
             if bd.total_similarity > max_sim or nearest is None:
@@ -794,8 +974,6 @@ class AntiTamperDiversityRegistry:
                 nearest = bd
             if bd.exact_core_tuple_collision:
                 reasons.append("exact_core_architecture_tuple_collision")
-            if prior_fp.fingerprint_sha256 == candidate.fingerprint_sha256:
-                reasons.append("identical_architecture_fingerprint")
 
         if max_sim > cls_self.max_similarity:
             reasons.append(f"similarity_exceeded:{max_sim:.4f}>{cls_self.max_similarity:.4f}")
@@ -821,11 +999,18 @@ class AntiTamperDiversityRegistry:
         attempt_index: int = 0,
         deterministic: bool = False,
     ) -> None:
-        if deterministic and self.allow_deterministic_seed_replay and seed_key is not None:
-            if seed_key in self._seed_attempt_cache:
-                return
-            self._seed_attempt_cache[seed_key] = attempt_index
-        self._history.append((seed_key, fingerprint))
+        with self._lock:
+            if deterministic and self.allow_deterministic_seed_replay and seed_key is not None:
+                if seed_key in self._seed_attempt_cache:
+                    return
+                self._seed_attempt_cache[seed_key] = attempt_index
+            self._all_seen_hashes.add(fingerprint.fingerprint_sha256)
+            self._history.append((seed_key, fingerprint))
+            self._save_to_disk()
 
 
-GLOBAL_DIVERSITY_REGISTRY = AntiTamperDiversityRegistry()
+GLOBAL_DIVERSITY_REGISTRY = AntiTamperDiversityRegistry(
+    persist_path=_DEFAULT_REGISTRY_PATH,
+    max_similarity=AntiTamperDiversityRegistry.STRICT_MAX_SIMILARITY,
+    window_size=16,
+)
