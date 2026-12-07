@@ -73,6 +73,18 @@ def derive_probe_challenge_params(
         return (drbg.rand_range(7, 43), drbg.rand_range(11, 53), drbg.rand_range(3, 17))
     if domain == ProbeDomain.STRING_PATTERN_BYTE_COHERENCE:
         return tuple(drbg.rand_range(65, 90) for _ in range(6))
+    if domain == ProbeDomain.TASK_LIB_HOOK_CHECK:
+        return (
+            drbg.rand_range(11, 53),
+            drbg.rand_range(57, 131),
+            drbg.rand_range(0, 100000),
+        )
+    if domain == ProbeDomain.GLOBAL_HOOK_IDENTITY_SWEEP:
+        return (
+            drbg.rand_range(7, 43),
+            drbg.rand_range(47, 113),
+            drbg.rand_range(0, 100000),
+        )
     return (drbg.rand_range(19, 97), drbg.rand_range(103, 199), drbg.rand_range(211, 307))
 
 
@@ -127,6 +139,10 @@ class PolymorphicProbeSynthesizer:
             return self._emit_closure_upvalue(vst, spec)
         if dom == ProbeDomain.STRING_PATTERN_BYTE_COHERENCE:
             return self._emit_string_coherence(vst, spec)
+        if dom == ProbeDomain.TASK_LIB_HOOK_CHECK:
+            return self._emit_task_lib_hook_check(vst, spec)
+        if dom == ProbeDomain.GLOBAL_HOOK_IDENTITY_SWEEP:
+            return self._emit_global_hook_identity_sweep(vst, spec)
         return self._emit_table_iteration(vst, spec)
 
     def _veq(self, vst: str, grp: int, actual_expr: str, expected_expr: str, tag: int) -> str:
@@ -803,7 +819,8 @@ class PolymorphicProbeSynthesizer:
         vf_genv, vok_ge, vge_t, vge_mt = [self.ident.fresh("ge") for _ in range(4)]
         vf_isc, vo_ic1, vic1, vo_ic2, vic2, vo_ic3, vic3 = [self.ident.fresh("ic") for _ in range(7)]
         vf_isl, vo_il1, vil1, vo_il2, vil2 = [self.ident.fresh("il") for _ in range(5)]
-        vf_ifh, vo_fh1, vfh1, vo_fh2, vfh2 = [self.ident.fresh("fh") for _ in range(5)]
+        vf_ifh, vo_fh1, vfh1, vo_fh2, vfh2, vo_fh3, vfh3, vo_fh4, vfh4 = [self.ident.fresh("fh") for _ in range(9)]
+        vtsk_ref, vtsk_sp, vtsk_df, vtsk_wt, vtsk_cn, vtsk_dl = [self.ident.fresh("tk") for _ in range(6)]
         vf_nc, vo_nc, vnc_w, vnc_x = [self.ident.fresh("nc") for _ in range(4)]
         vf_cl, vo_cl, vcl_w, vo_cr, vcl_r = [self.ident.fresh("cl") for _ in range(5)]
         vf_rl, vo_rl = self.ident.fresh("rl"), self.ident.fresh("or")
@@ -871,7 +888,7 @@ class PolymorphicProbeSynthesizer:
             f"        end",
             f"        if _wb_type(string) ~= _wb_str_tbl or _wb_type(table) ~= _wb_str_tbl or _wb_type(bit32) ~= _wb_str_tbl or _wb_type(math) ~= _wb_str_tbl or _wb_type(buffer) ~= _wb_str_tbl or _wb_type(coroutine) ~= _wb_str_tbl then",
             f"            {vok} = false",
-            f"        elseif _wb_getmt(string) ~= nil or _wb_getmt(table) ~= nil or _wb_getmt(bit32) ~= nil or _wb_getmt(math) ~= nil or _wb_getmt(buffer) ~= nil or _wb_getmt(coroutine) ~= nil then",
+            f"        elseif _wb_type(_wb_getmt(string)) == _wb_str_tbl or _wb_type(_wb_getmt(table)) == _wb_str_tbl or _wb_type(_wb_getmt(bit32)) == _wb_str_tbl or _wb_type(_wb_getmt(math)) == _wb_str_tbl or _wb_type(_wb_getmt(buffer)) == _wb_str_tbl or _wb_type(_wb_getmt(coroutine)) == _wb_str_tbl then",
             f"            {vok} = false",
             f"        else",
             f"            local {v_sm_list} = {{ {str_m_hashes} }}",
@@ -1040,7 +1057,9 @@ class PolymorphicProbeSynthesizer:
             f"            if not {vchkc}({vf_ifh}) then {vok} = false else",
             f"                local {vo_fh1}, {vfh1} = _wb_pcall({vf_ifh}, _wb_setmt)",
             f"                local {vo_fh2}, {vfh2} = _wb_pcall({vf_ifh}, _wb_unpack_f)",
-            f"                if not {vo_fh1} or {vfh1} ~= false or not {vo_fh2} or {vfh2} ~= false then {vok} = false end",
+            f"                local {vo_fh3}, {vfh3} = _wb_pcall({vf_ifh}, _wb_pcall)",
+            f"                local {vo_fh4}, {vfh4} = _wb_pcall({vf_ifh}, _wb_type)",
+            f"                if not {vo_fh1} or {vfh1} ~= false or not {vo_fh2} or {vfh2} ~= false or not {vo_fh3} or {vfh3} ~= false or not {vo_fh4} or {vfh4} ~= false then {vok} = false end",
             f"            end",
             f"        end",
             f"        local {vf_nc} = {ef(venv, 'newcclosure')}",
@@ -1088,6 +1107,18 @@ class PolymorphicProbeSynthesizer:
             f"            if _wb_raweq({vsh_ref}, {venv}) or {ef(vsh_ref, 'TrackedPath')} ~= nil then {vok} = false else",
             f"                local {vsh_mt} = _wb_getmt({vsh_ref})",
             f"                if _wb_type({vsh_mt}) == _wb_str_tbl and (_wb_type(_wb_rawget({vsh_mt}, _wb_str_idx)) == _wb_str_fn or _wb_type(_wb_rawget({vsh_mt}, _wb_str_nidx)) == _wb_str_fn or {ef(vsh_mt, '__tostring')} ~= nil) then {vok} = false end",
+            f"            end",
+            f"        end",
+            f"        local {vtsk_ref} = {ef(venv, 'task')}",
+            f"        if _wb_type({vtsk_ref}) == _wb_str_tbl then",
+            f"            local {vtsk_sp} = {ef(vtsk_ref, 'spawn')}",
+            f"            local {vtsk_df} = {ef(vtsk_ref, 'defer')}",
+            f"            local {vtsk_wt} = {ef(vtsk_ref, 'wait')}",
+            f"            local {vtsk_cn} = {ef(vtsk_ref, 'cancel')}",
+            f"            local {vtsk_dl} = {ef(vtsk_ref, 'delay')}",
+            f"            if (_wb_type({vtsk_sp}) == _wb_str_fn and not {vchkc}({vtsk_sp})) or (_wb_type({vtsk_df}) == _wb_str_fn and not {vchkc}({vtsk_df})) or (_wb_type({vtsk_wt}) == _wb_str_fn and not {vchkc}({vtsk_wt})) or (_wb_type({vtsk_cn}) == _wb_str_fn and not {vchkc}({vtsk_cn})) or (_wb_type({vtsk_dl}) == _wb_str_fn and not {vchkc}({vtsk_dl})) then {vok} = false end",
+            f"            if {vok} and _wb_type({vf_ifh}) == _wb_str_fn then",
+            f"                if (_wb_type({vtsk_sp}) == _wb_str_fn and (function() local _o, _h = _wb_pcall({vf_ifh}, {vtsk_sp}); return _o and _h ~= false end)()) or (_wb_type({vtsk_df}) == _wb_str_fn and (function() local _o, _h = _wb_pcall({vf_ifh}, {vtsk_df}); return _o and _h ~= false end)()) then {vok} = false end",
             f"            end",
             f"        end",
             f"        local {vu_ref} = {ef(venv, 'UDim2')}",
@@ -1341,5 +1372,155 @@ class PolymorphicProbeSynthesizer:
             f"    end",
             self._veq(vst, g, f"({vcnt} == 3 and #{vt} == 3 and _wb_rawget({vt}, 4) == nil)", "true", tg + 2),
             self._fobs(vst, g, vsum, (1 * 13 + v1) + (2 * 13 + v2) + (3 * 13 + v3), tg + 4),
+        ]
+        return "\n".join(lines)
+
+    def _emit_task_lib_hook_check(self, vst: str, spec: ProbeSpec) -> str:
+        g = spec.group_index
+        tg = spec.step_tag
+        base_cnt, fold_add, shuf_seed = spec.challenge_params
+
+        ef = self.vault.field_expr
+        s_s = self.vault.dbg_opt_expr("s")
+        s_flsna = self.vault.dbg_opt_expr("flsna")
+        e_dinfo = self.vault.field_expr("debug", "info")
+
+        vok = self.ident.fresh("tk")
+        vcnt = self.ident.fresh("tc")
+        vtbl = self.ident.fresh("tb")
+        vdinf = self.ident.fresh("td")
+        vchkc = self.ident.fresh("cc")
+        vcf, vo1, vs1, vl1, va1, vv1, vcs = [self.ident.fresh("tf") for _ in range(7)]
+        vfn, vi, vnfns, vokf, vfh, vifh = [self.ident.fresh("tl") for _ in range(6)]
+        vmt, vmt_ni, vmt_idx = [self.ident.fresh("tm") for _ in range(3)]
+        venv = self.ident.fresh("te")
+
+        cnt_exp = base_cnt + fold_add
+
+        eq_s1 = self.vault.hash_eq_expr(vs1, "[C]")
+
+        lines = [
+            f"    local {vok} = true",
+            f"    local {vcnt} = {self.const.emit_u32(base_cnt)}",
+            f"    local {vdinf} = if _wb_type(debug) == _wb_str_tbl then {e_dinfo} else nil",
+            f"    local {vchkc} = function({vcf})",
+            f"        if _wb_type({vcf}) ~= _wb_str_fn then return false end",
+            f"        if _wb_type({vdinf}) ~= _wb_str_fn then return true end",
+            f"        local {vo1}, {vs1}, {vl1}, {va1}, {vv1} = _wb_pcall({vdinf}, {vcf}, {s_flsna})",
+            f"        if not {vo1} or (not {eq_s1}) or {vl1} ~= -1 then return false end",
+            f"        if _wb_type(setfenv) == _wb_str_fn then",
+            f"            local {vcs} = _wb_pcall(setfenv, {vcf}, {{}})",
+            f"            if {vcs} then return false end",
+            f"        end",
+            f"        return true",
+            f"    end",
+            f"    local {venv} = (_wb_type(_wb_getfenv) == _wb_str_fn and _wb_getfenv()) or _G",
+            f"    local {vtbl} = if _wb_type({venv}) == _wb_str_tbl then {ef(venv, 'task')} else nil",
+            f"    if _wb_type({vtbl}) == _wb_str_tbl then",
+            f"        local {vmt} = _wb_getmt({vtbl})",
+            f"        if _wb_type({vmt}) == _wb_str_tbl then",
+            f"            local {vmt_ni} = _wb_rawget({vmt}, _wb_str_nidx)",
+            f"            local {vmt_idx} = _wb_rawget({vmt}, _wb_str_idx)",
+            f"            if _wb_type({vmt_ni}) == _wb_str_fn or _wb_type({vmt_idx}) == _wb_str_fn then {vok} = false end",
+            f"        end",
+            f"        local {vnfns} = {{ {ef(vtbl, 'spawn')}, {ef(vtbl, 'defer')}, {ef(vtbl, 'wait')}, {ef(vtbl, 'cancel')}, {ef(vtbl, 'delay')} }}",
+            f"        local {vifh} = if _wb_type({venv}) == _wb_str_tbl then {ef(venv, 'isfunctionhooked')} else nil",
+            f"        for {vi} = 1, 5 do",
+            f"            {vfn} = {vnfns}[{vi}]",
+            f"            if _wb_type({vfn}) == _wb_str_fn then",
+            f"                if not {vchkc}({vfn}) then {vok} = false; break end",
+            f"                if _wb_type({vifh}) == _wb_str_fn then",
+            f"                    local {vokf}, {vfh} = _wb_pcall({vifh}, {vfn})",
+            f"                    if {vokf} and {vfh} ~= false then {vok} = false; break end",
+            f"                end",
+            f"                {vcnt} += 1",
+            f"            end",
+            f"        end",
+            f"    end",
+            f"    if {vok} then {vcnt} += {self.const.emit_u32(fold_add)} end",
+            self._veq(vst, g, vok, "true", tg + 1),
+            self._fobs(vst, g, vcnt, cnt_exp, tg + 3),
+        ]
+        return "\n".join(lines)
+
+    def _emit_global_hook_identity_sweep(self, vst: str, spec: ProbeSpec) -> str:
+        g = spec.group_index
+        tg = spec.step_tag
+        base_cnt, fold_add, shuf_seed = spec.challenge_params
+
+        ef = self.vault.field_expr
+        s_s = self.vault.dbg_opt_expr("s")
+        s_sl = self.vault.dbg_opt_expr("sl")
+        e_dinfo = self.vault.field_expr("debug", "info")
+
+        vok = self.ident.fresh("gi")
+        vcnt = self.ident.fresh("gc")
+        vdinf = self.ident.fresh("gd")
+        venv = self.ident.fresh("ge")
+        vchkc = self.ident.fresh("gk")
+        vcf, vo1, vs1, vl1, vo2, vs2, vcs = [self.ident.fresh("gf") for _ in range(7)]
+        vifh, vifh_ok, vifh_r = [self.ident.fresh("gh") for _ in range(3)]
+        vi, vfns, vfn, vokf = [self.ident.fresh("gl") for _ in range(4)]
+
+        cnt_exp = base_cnt + fold_add
+        eq_s1 = self.vault.hash_eq_expr(vs1, "[C]")
+        eq_s2 = self.vault.hash_eq_expr(vs2, "[C]")
+
+        core_global_names = ["rawget", "rawset", "rawequal", "type", "tostring", "tonumber"]
+        order = list(range(len(core_global_names)))
+        for idx in range(len(order) - 1, 0, -1):
+            j = (shuf_seed + idx * 31) % (idx + 1)
+            order[idx], order[j] = order[j], order[idx]
+
+        core_fn_exprs = ", ".join(
+            ef(venv, core_global_names[order[i]]) for i in range(len(core_global_names))
+        )
+
+        lines = [
+            f"    local {vok} = true",
+            f"    local {vcnt} = {self.const.emit_u32(base_cnt)}",
+            f"    local {vdinf} = if _wb_type(debug) == _wb_str_tbl then {e_dinfo} else nil",
+            f"    local {venv} = (_wb_type(_wb_getfenv) == _wb_str_fn and _wb_getfenv()) or _G",
+            f"    local {vchkc} = function({vcf})",
+            f"        if _wb_type({vcf}) ~= _wb_str_fn then return false end",
+            f"        if _wb_type({vdinf}) ~= _wb_str_fn then return true end",
+            f"        local {vo1}, {vs1}, {vl1} = _wb_pcall({vdinf}, {vcf}, {s_sl})",
+            f"        if not {vo1} or (not {eq_s1}) or {vl1} ~= -1 then return false end",
+            f"        local {vo2}, {vs2} = _wb_pcall({vdinf}, {vcf}, {s_s})",
+            f"        if not {vo2} or (not {eq_s2}) then return false end",
+            f"        if _wb_type(setfenv) == _wb_str_fn then",
+            f"            local {vcs} = _wb_pcall(setfenv, {vcf}, {{}})",
+            f"            if {vcs} then return false end",
+            f"        end",
+            f"        return true",
+            f"    end",
+            f"    local {vifh} = if _wb_type({venv}) == _wb_str_tbl then {ef(venv, 'isfunctionhooked')} else nil",
+            f"    if _wb_type({venv}) == _wb_str_tbl then",
+            f"        local {vfns} = {{ {core_fn_exprs} }}",
+            f"        for {vi} = 1, {len(core_global_names)} do",
+            f"            {vfn} = {vfns}[{vi}]",
+            f"            if _wb_type({vfn}) == _wb_str_fn then",
+            f"                if not {vchkc}({vfn}) then {vok} = false; break end",
+            f"                if _wb_type({vifh}) == _wb_str_fn then",
+            f"                    local {vokf}, {vifh_r} = _wb_pcall({vifh}, {vfn})",
+            f"                    if {vokf} and {vifh_r} ~= false then {vok} = false; break end",
+            f"                end",
+            f"                {vcnt} += 1",
+            f"            end",
+            f"        end",
+            f"        local {vifh_ok} = {ef(venv, 'print')}",
+            f"        if _wb_type({vifh_ok}) == _wb_str_fn and not {vchkc}({vifh_ok}) then {vok} = false end",
+            f"        if {vok} then",
+            f"            local _w = {ef(venv, 'warn')}",
+            f"            if _wb_type(_w) == _wb_str_fn and not {vchkc}(_w) then {vok} = false end",
+            f"        end",
+            f"        if {vok} then",
+            f"            local _tf = {ef(venv, 'typeof')}",
+            f"            if _wb_type(_tf) == _wb_str_fn and not {vchkc}(_tf) then {vok} = false end",
+            f"        end",
+            f"    end",
+            f"    if {vok} then {vcnt} += {self.const.emit_u32(fold_add)} end",
+            self._veq(vst, g, vok, "true", tg + 1),
+            self._fobs(vst, g, vcnt, cnt_exp, tg + 3),
         ]
         return "\n".join(lines)
