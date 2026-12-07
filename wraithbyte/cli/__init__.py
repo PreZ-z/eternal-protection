@@ -53,7 +53,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_compile.add_argument("--ast-cff", action="store_true", help="Apply affine-masked BST control-flow flattening before VM lowering")
     p_compile.add_argument("--ast-predicates", action="store_true", help="Inject number-theoretic opaque predicates before VM lowering")
     p_compile.add_argument("--ast-dead-code", action="store_true", help="Weave contextual dead code before VM lowering")
-    p_compile.add_argument("--anti-tamper", action="store_true", help="Inject MoonSec V3-style anti-tamper checks (compiled into VM bytecode)")
+    p_compile.add_argument("--runtime-string-vault", action="store_true", help="Encrypt runtime string literals into a calibrated sharded vault")
+    p_compile.add_argument(
+        "--no-anti-tamper",
+        action="store_true",
+        help="Disable runtime anti-env-logger and integrity poisoning checks",
+    )
+    p_compile.add_argument(
+        "--anti-tamper",
+        action="store_true",
+        help="Explicitly enable runtime anti-env-logger and integrity poisoning checks (enabled by default)",
+    )
     p_compile.add_argument("--no-optimize", action="store_true", help="Disable IR optimizer (constant folding, DCE, slot compaction)")
     p_compile.add_argument("--seed", type=str, default="0x9F86D081884C7D65", help="Build diversification seed")
     p_compile.add_argument(
@@ -127,7 +137,8 @@ def main(argv: list[str] | None = None) -> int:
                 enable_ast_cff=args.ast_cff,
                 enable_ast_predicates=args.ast_predicates,
                 enable_ast_dead_code=args.ast_dead_code,
-                enable_anti_tamper=args.anti_tamper,
+                enable_runtime_string_vault=args.runtime_string_vault,
+                enable_anti_tamper=not args.no_anti_tamper,
                 enable_ir_optimizer=not args.no_optimize,
             )
             artifact = compiler.compile(code, file_name=src_path.name)
@@ -143,6 +154,8 @@ def main(argv: list[str] | None = None) -> int:
             summary = {
                 "status": "OK",
                 "build_id": artifact.manifest.build_id,
+                "epoch_token": artifact.manifest.epoch_token,
+                "feature_mask": artifact.manifest.feature_mask,
                 "vm_a_functions": artifact.manifest.vm_a_function_count,
                 "vm_b_functions": artifact.manifest.vm_b_function_count,
                 "wb1a_bytes": len(artifact.wb1a_blob),
@@ -152,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
                     if artifact.source_renamer_result
                     else 0
                 ),
+                "metadata_sha256": artifact.manifest.metadata_sha256,
                 "merkle_root_sha256": artifact.manifest.merkle_root_sha256,
             }
             print(json.dumps(summary, indent=2))

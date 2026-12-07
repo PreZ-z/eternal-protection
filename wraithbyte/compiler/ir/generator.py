@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from wraithbyte.compiler.analysis.types import WraithTypeInferencePass, normalize_luau_type
 from wraithbyte.compiler.ast import (
     ASTNode,
     AssignStmt,
@@ -48,11 +49,12 @@ from wraithbyte.compiler.ir.nodes import (
     IRInstruction,
     IRModule,
     IROp,
+    IRScopeDesc,
     IRUpvalueDesc,
 )
 from wraithbyte.compiler.semantic import (
+    BlockScope,
     FunctionScope,
-    LocalSymbol,
     SemanticAnalysisResult,
     SymbolStorage,
 )
@@ -84,9 +86,18 @@ UNARY_OP_MAP: dict[str, str] = {
 
 
 @dataclass(frozen=True)
+class ActiveScopeFrame:
+    scope_id: int
+    local_slots: tuple[int, ...]
+    captured_slots: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class LoopContext:
     break_block_id: int
     continue_block_id: int
+    break_scope_floor: int
+    continue_scope_floor: int
 
 
 class _FunctionBuilder:
@@ -101,6 +112,32 @@ class _FunctionBuilder:
         self.num_locals = len(func_scope.locals_list)
         self.num_temps = 0
         self.captured_set = {sym.slot for sym in func_scope.locals_list if sym.is_captured}
+
+        scope_descs: list[IRScopeDesc] = []
+        for bscope in func_scope.all_scopes:
+            l_slots = tuple(sym.slot for sym in bscope.declared_locals)
+            c_slots = tuple(sym.slot for sym in bscope.declared_locals if sym.is_captured)
+            scope_descs.append(
+                IRScopeDesc(
+                    scope_id=bscope.scope_id,
+                    parent_scope_id=bscope.parent.scope_id if bscope.parent is not None else None,
+                    depth=bscope.depth,
+                    local_slots=l_slots,
+                    captured_slots=c_slots,
+                )
+            )
+
+        init_slot_types: dict[int, str] = {}
+        for sym in func_scope.locals_list:
+            if sym.type_annotation and not sym.is_mutated:
+                nt = normalize_luau_type(sym.type_annotation)
+                if nt.value not in ("UNKNOWN", "DYNAMIC"):
+                    init_slot_types[sym.slot] = nt.value
+            elif sym.slot < num_params and sym.type_annotation:
+                nt = normalize_luau_type(sym.type_annotation)
+                if nt.value not in ("UNKNOWN", "DYNAMIC"):
+                    init_slot_types[sym.slot] = nt.value
+
         self.proto = IRFunctionProto(
             func_id=func_scope.func_id,
             debug_name=func_scope.debug_name,
@@ -122,13 +159,50 @@ class _FunctionBuilder:
             child_protos=[],
             blocks=[],
             span=span,
+            scopes=tuple(scope_descs),
+            slot_types=init_slot_types,
+            return_type=func_scope.return_type,
+            vm_hint=func_scope.vm_hint,
         )
         self.loop_stack: list[LoopContext] = []
-        self.current_block = self.new_block("entry")
+        self.active_scopes: list[ActiveScopeFrame] = []
+        self.current_block = self.new_block("entry", scope_id=0)
+        self.push_lexical_scope(func_scope.root_block)
 
-    def new_block(self, label_prefix: str) -> IRBasicBlock:
+    def push_lexical_scope(self, bscope: BlockScope | None) -> None:
+        if bscope is None:
+            return
+        l_slots = tuple(sym.slot for sym in bscope.declared_locals)
+        c_slots = tuple(sym.slot for sym in bscope.declared_locals if sym.is_captured)
+        self.active_scopes.append(
+            ActiveScopeFrame(
+                scope_id=bscope.scope_id,
+                local_slots=l_slots,
+                captured_slots=c_slots,
+            )
+        )
+
+    def pop_lexical_scope(self, span: SourceSpan, emit_close: bool = True) -> None:
+        if not self.active_scopes:
+            return
+        frame = self.active_scopes.pop()
+        if emit_close and frame.captured_slots and not self.current_block.is_terminated:
+            self.emit(IROp.CLOSE_SCOPE, None, (frame.captured_slots,), span)
+
+    def emit_unwind_scopes(self, floor_depth: int, span: SourceSpan) -> None:
+        if self.current_block.is_terminated:
+            return
+        closing: list[int] = []
+        for idx in range(len(self.active_scopes) - 1, floor_depth - 1, -1):
+            closing.extend(self.active_scopes[idx].captured_slots)
+        if closing:
+            deduped = tuple(dict.fromkeys(closing))
+            self.emit(IROp.CLOSE_SCOPE, None, (deduped,), span)
+
+    def new_block(self, label_prefix: str, scope_id: int | None = None) -> IRBasicBlock:
         bid = len(self.proto.blocks)
-        blk = IRBasicBlock(block_id=bid, label=f"{label_prefix}_{bid}")
+        sid = scope_id if scope_id is not None else (self.active_scopes[-1].scope_id if self.active_scopes else 0)
+        blk = IRBasicBlock(block_id=bid, label=f"{label_prefix}_{bid}", scope_id=sid)
         self.proto.blocks.append(blk)
         return blk
 
@@ -138,11 +212,18 @@ class _FunctionBuilder:
         self.proto.num_temps = self.num_temps
         return base
 
-    def emit(self, op: IROp, dst: int | None, args: tuple, span: SourceSpan) -> None:
+    def emit(
+        self,
+        op: IROp,
+        dst: int | None,
+        args: tuple,
+        span: SourceSpan,
+        type_hint: str = "ANY",
+    ) -> None:
         if self.current_block.is_terminated:
             return
         self.current_block.instructions.append(
-            IRInstruction(op=op, dst=dst, args=args, span=span)
+            IRInstruction(op=op, dst=dst, args=args, span=span, type_hint=type_hint)
         )
         if op == IROp.JUMP:
             target = args[0]
@@ -153,7 +234,10 @@ class _FunctionBuilder:
 
     def finalize(self, span: SourceSpan) -> IRFunctionProto:
         if not self.current_block.is_terminated:
+            self.emit_unwind_scopes(0, span)
             self.emit(IROp.RETURN, None, ((), False), span)
+        while self.active_scopes:
+            self.active_scopes.pop()
         for blk in self.proto.blocks:
             if not blk.is_terminated:
                 blk.instructions.append(
@@ -178,17 +262,19 @@ class WraithIRGenerator:
         top_fid = self.sem.node_to_func_id[id(prog)]
         top_scope = self.sem.function_scopes[top_fid]
         fb = _FunctionBuilder(top_scope, num_params=0, span=prog.span)
-        self._lower_block(fb, prog.body)
+        self._lower_block(fb, prog.body, push_scope=False)
         top_proto = fb.finalize(prog.span)
         self.functions_by_id[top_fid] = top_proto
 
         ordered = [self.functions_by_id[fid] for fid in sorted(self.functions_by_id.keys())]
-        return IRModule(
+        module = IRModule(
             source_name=prog.source_name,
             source_sha256=prog.source_sha256,
             functions=ordered,
             entry_func_id=top_fid,
         )
+        WraithTypeInferencePass().run_module(module)
+        return module
 
     def _is_multret_expr(self, expr: Expr) -> bool:
         return isinstance(expr, (CallExpr, MethodCallExpr, VarargExpr))
@@ -201,7 +287,14 @@ class WraithIRGenerator:
             fb.emit(IROp.MOVE, dst, (slot,), span)
         return dst
 
-    def _emit_write_local(self, fb: _FunctionBuilder, slot: int, src: int, span: SourceSpan, is_init: bool = False) -> None:
+    def _emit_write_local(
+        self,
+        fb: _FunctionBuilder,
+        slot: int,
+        src: int,
+        span: SourceSpan,
+        is_init: bool = False,
+    ) -> None:
         if slot in fb.captured_set:
             if is_init:
                 if src != slot:
@@ -232,16 +325,21 @@ class WraithIRGenerator:
             if sym.slot in child_fb.captured_set:
                 child_fb.emit(IROp.BOX_CELL, None, (sym.slot,), span)
 
-        self._lower_block(child_fb, body)
+        self._lower_block(child_fb, body, push_scope=False)
         child_proto = child_fb.finalize(span)
         self.functions_by_id[child_fid] = child_proto
         return child_fid
 
-    def _lower_block(self, fb: _FunctionBuilder, block: Block) -> None:
+    def _lower_block(self, fb: _FunctionBuilder, block: Block, push_scope: bool = True) -> None:
+        bscope = self.sem.node_to_scope.get(id(block)) if push_scope else None
+        if push_scope and bscope is not None:
+            fb.push_lexical_scope(bscope)
         for stmt in block.statements:
             if fb.current_block.is_terminated:
                 break
             self._lower_stmt(fb, stmt)
+        if push_scope and bscope is not None:
+            fb.pop_lexical_scope(block.span, emit_close=True)
 
     def _lower_stmt(self, fb: _FunctionBuilder, stmt: Stmt) -> None:
         if isinstance(stmt, LocalAssignStmt):
@@ -254,12 +352,12 @@ class WraithIRGenerator:
         if isinstance(stmt, LocalFunctionStmt):
             sym = self.sem.decl_symbols[id(stmt)][0]
             nil_k = fb.proto.add_constant(IRConstantKind.NIL)
-            fb.emit(IROp.LOAD_CONST, sym.slot, (nil_k,), stmt.span)
+            fb.emit(IROp.LOAD_CONST, sym.slot, (nil_k,), stmt.span, type_hint="NIL")
             if sym.slot in fb.captured_set:
                 fb.emit(IROp.BOX_CELL, None, (sym.slot,), stmt.span)
             child_fid = self._lower_child_function(fb, stmt, stmt.params, stmt.body, stmt.span)
             clos_tmp = fb.alloc_temp()
-            fb.emit(IROp.CLOSURE, clos_tmp, (child_fid,), stmt.span)
+            fb.emit(IROp.CLOSURE, clos_tmp, (child_fid,), stmt.span, type_hint="CLOSURE")
             self._emit_write_local(fb, sym.slot, clos_tmp, stmt.span, is_init=False)
             return
 
@@ -268,7 +366,7 @@ class WraithIRGenerator:
             full_params = extra_params + stmt.params
             child_fid = self._lower_child_function(fb, stmt, full_params, stmt.body, stmt.span)
             clos_tmp = fb.alloc_temp()
-            fb.emit(IROp.CLOSURE, clos_tmp, (child_fid,), stmt.span)
+            fb.emit(IROp.CLOSURE, clos_tmp, (child_fid,), stmt.span, type_hint="CLOSURE")
 
             resolved = self.sem.ident_resolutions[id(stmt)]
             if not stmt.field_chain and stmt.method_name is None:
@@ -282,13 +380,13 @@ class WraithIRGenerator:
                 for field_name in chain[:-1]:
                     k_idx = fb.proto.add_constant(IRConstantKind.STRING, field_name)
                     k_tmp = fb.alloc_temp()
-                    fb.emit(IROp.LOAD_CONST, k_tmp, (k_idx,), stmt.span)
+                    fb.emit(IROp.LOAD_CONST, k_tmp, (k_idx,), stmt.span, type_hint="STR")
                     next_tmp = fb.alloc_temp()
                     fb.emit(IROp.GET_TABLE, next_tmp, (base_tmp, k_tmp), stmt.span)
                     base_tmp = next_tmp
                 last_k = fb.proto.add_constant(IRConstantKind.STRING, chain[-1])
                 last_k_tmp = fb.alloc_temp()
-                fb.emit(IROp.LOAD_CONST, last_k_tmp, (last_k,), stmt.span)
+                fb.emit(IROp.LOAD_CONST, last_k_tmp, (last_k,), stmt.span, type_hint="STR")
                 fb.emit(IROp.SET_TABLE, None, (base_tmp, last_k_tmp, clos_tmp), stmt.span)
             return
 
@@ -314,7 +412,7 @@ class WraithIRGenerator:
             return
 
         if isinstance(stmt, DoStmt):
-            self._lower_block(fb, stmt.body)
+            self._lower_block(fb, stmt.body, push_scope=True)
             return
 
         if isinstance(stmt, IfStmt):
@@ -339,16 +437,19 @@ class WraithIRGenerator:
 
         if isinstance(stmt, ReturnStmt):
             ret_slots, last_multret = self._eval_arg_or_ret_list(fb, stmt.values)
+            fb.emit_unwind_scopes(0, stmt.span)
             fb.emit(IROp.RETURN, None, (tuple(ret_slots), last_multret), stmt.span)
             return
 
         if isinstance(stmt, BreakStmt):
             ctx = fb.loop_stack[-1]
+            fb.emit_unwind_scopes(ctx.break_scope_floor, stmt.span)
             fb.emit(IROp.JUMP, None, (ctx.break_block_id,), stmt.span)
             return
 
         if isinstance(stmt, ContinueStmt):
             ctx = fb.loop_stack[-1]
+            fb.emit_unwind_scopes(ctx.continue_scope_floor, stmt.span)
             fb.emit(IROp.JUMP, None, (ctx.continue_block_id,), stmt.span)
             return
 
@@ -363,7 +464,7 @@ class WraithIRGenerator:
             tbl_slot = self._lower_expr(fb, target.table)
             k_idx = fb.proto.add_constant(IRConstantKind.STRING, target.field)
             k_slot = fb.alloc_temp()
-            fb.emit(IROp.LOAD_CONST, k_slot, (k_idx,), target.span)
+            fb.emit(IROp.LOAD_CONST, k_slot, (k_idx,), target.span, type_hint="STR")
             return ("TABLE", tbl_slot, k_slot)
         if isinstance(target, IndexExpr):
             tbl_slot = self._lower_expr(fb, target.table)
@@ -426,7 +527,7 @@ class WraithIRGenerator:
             out: list[int] = []
             for _ in range(target_count):
                 t = fb.alloc_temp()
-                fb.emit(IROp.LOAD_CONST, t, (nil_k,), span)
+                fb.emit(IROp.LOAD_CONST, t, (nil_k,), span, type_hint="NIL")
                 out.append(t)
             return out
 
@@ -451,7 +552,7 @@ class WraithIRGenerator:
             nil_k = fb.proto.add_constant(IRConstantKind.NIL)
             while len(slots) < target_count:
                 t = fb.alloc_temp()
-                fb.emit(IROp.LOAD_CONST, t, (nil_k,), span)
+                fb.emit(IROp.LOAD_CONST, t, (nil_k,), span, type_hint="NIL")
                 slots.append(t)
         return slots[:target_count]
 
@@ -496,13 +597,13 @@ class WraithIRGenerator:
                 cond_expr.span,
             )
             fb.current_block = then_ir_blk
-            self._lower_block(fb, body_blk)
+            self._lower_block(fb, body_blk, push_scope=True)
             if not fb.current_block.is_terminated:
                 fb.emit(IROp.JUMP, None, (end_blk.block_id,), body_blk.span)
             fb.current_block = next_ir_blk
 
         if stmt.else_block is not None:
-            self._lower_block(fb, stmt.else_block)
+            self._lower_block(fb, stmt.else_block, push_scope=True)
             if not fb.current_block.is_terminated:
                 fb.emit(IROp.JUMP, None, (end_blk.block_id,), stmt.else_block.span)
             fb.current_block = end_blk
@@ -523,13 +624,16 @@ class WraithIRGenerator:
         )
 
         fb.current_block = body_blk
+        outer_floor = len(fb.active_scopes)
         fb.loop_stack.append(
             LoopContext(
                 break_block_id=exit_blk.block_id,
                 continue_block_id=cond_blk.block_id,
+                break_scope_floor=outer_floor,
+                continue_scope_floor=outer_floor,
             )
         )
-        self._lower_block(fb, stmt.body)
+        self._lower_block(fb, stmt.body, push_scope=True)
         fb.loop_stack.pop()
         if not fb.current_block.is_terminated:
             fb.emit(IROp.JUMP, None, (cond_blk.block_id,), stmt.body.span)
@@ -543,19 +647,30 @@ class WraithIRGenerator:
 
         fb.emit(IROp.JUMP, None, (body_blk.block_id,), stmt.span)
         fb.current_block = body_blk
+        outer_floor = len(fb.active_scopes)
+        rep_scope = self.sem.node_to_scope.get(id(stmt))
+        fb.push_lexical_scope(rep_scope)
+        body_floor = len(fb.active_scopes)
+
         fb.loop_stack.append(
             LoopContext(
                 break_block_id=exit_blk.block_id,
                 continue_block_id=cond_blk.block_id,
+                break_scope_floor=outer_floor,
+                continue_scope_floor=body_floor,
             )
         )
-        self._lower_block(fb, stmt.body)
+        for s in stmt.body.statements:
+            if fb.current_block.is_terminated:
+                break
+            self._lower_stmt(fb, s)
         fb.loop_stack.pop()
         if not fb.current_block.is_terminated:
             fb.emit(IROp.JUMP, None, (cond_blk.block_id,), stmt.body.span)
 
         fb.current_block = cond_blk
         cond_slot = self._lower_expr(fb, stmt.condition)
+        fb.pop_lexical_scope(stmt.condition.span, emit_close=True)
         fb.emit(
             IROp.BRANCH,
             None,
@@ -572,19 +687,19 @@ class WraithIRGenerator:
         zero_slot = fb.alloc_temp()
 
         s_val = self._lower_expr(fb, stmt.start_expr)
-        fb.emit(IROp.MOVE, idx_slot, (s_val,), stmt.start_expr.span)
+        fb.emit(IROp.MOVE, idx_slot, (s_val,), stmt.start_expr.span, type_hint="NUM")
         l_val = self._lower_expr(fb, stmt.limit_expr)
-        fb.emit(IROp.MOVE, limit_slot, (l_val,), stmt.limit_expr.span)
+        fb.emit(IROp.MOVE, limit_slot, (l_val,), stmt.limit_expr.span, type_hint="NUM")
 
         if stmt.step_expr is not None:
             st_val = self._lower_expr(fb, stmt.step_expr)
-            fb.emit(IROp.MOVE, step_slot, (st_val,), stmt.step_expr.span)
+            fb.emit(IROp.MOVE, step_slot, (st_val,), stmt.step_expr.span, type_hint="NUM")
         else:
             one_k = fb.proto.add_constant(IRConstantKind.NUMBER, 1.0)
-            fb.emit(IROp.LOAD_CONST, step_slot, (one_k,), stmt.span)
+            fb.emit(IROp.LOAD_CONST, step_slot, (one_k,), stmt.span, type_hint="NUM")
 
         zero_k = fb.proto.add_constant(IRConstantKind.NUMBER, 0.0)
-        fb.emit(IROp.LOAD_CONST, zero_slot, (zero_k,), stmt.span)
+        fb.emit(IROp.LOAD_CONST, zero_slot, (zero_k,), stmt.span, type_hint="NUM")
 
         cond_blk = fb.new_block("for_cond")
         pos_step_blk = fb.new_block("for_pos_step")
@@ -596,7 +711,7 @@ class WraithIRGenerator:
         fb.emit(IROp.JUMP, None, (cond_blk.block_id,), stmt.span)
         fb.current_block = cond_blk
         step_pos_cond = fb.alloc_temp()
-        fb.emit(IROp.BINARY_OP, step_pos_cond, ("GT", step_slot, zero_slot), stmt.span)
+        fb.emit(IROp.BINARY_OP, step_pos_cond, ("GT", step_slot, zero_slot), stmt.span, type_hint="NUM")
         fb.emit(
             IROp.BRANCH,
             None,
@@ -606,29 +721,35 @@ class WraithIRGenerator:
 
         fb.current_block = pos_step_blk
         le_cond = fb.alloc_temp()
-        fb.emit(IROp.BINARY_OP, le_cond, ("LE", idx_slot, limit_slot), stmt.span)
+        fb.emit(IROp.BINARY_OP, le_cond, ("LE", idx_slot, limit_slot), stmt.span, type_hint="NUM")
         fb.emit(IROp.BRANCH, None, (le_cond, body_blk.block_id, exit_blk.block_id), stmt.span)
 
         fb.current_block = neg_step_blk
         ge_cond = fb.alloc_temp()
-        fb.emit(IROp.BINARY_OP, ge_cond, ("GE", idx_slot, limit_slot), stmt.span)
+        fb.emit(IROp.BINARY_OP, ge_cond, ("GE", idx_slot, limit_slot), stmt.span, type_hint="NUM")
         fb.emit(IROp.BRANCH, None, (ge_cond, body_blk.block_id, exit_blk.block_id), stmt.span)
 
         fb.current_block = body_blk
+        outer_floor = len(fb.active_scopes)
+        for_scope = self.sem.node_to_scope.get(id(stmt))
+        fb.push_lexical_scope(for_scope)
         self._emit_write_local(fb, loop_sym.slot, idx_slot, stmt.span, is_init=True)
         fb.loop_stack.append(
             LoopContext(
                 break_block_id=exit_blk.block_id,
                 continue_block_id=step_blk.block_id,
+                break_scope_floor=outer_floor,
+                continue_scope_floor=outer_floor,
             )
         )
-        self._lower_block(fb, stmt.body)
+        self._lower_block(fb, stmt.body, push_scope=False)
         fb.loop_stack.pop()
+        fb.pop_lexical_scope(stmt.body.span, emit_close=True)
         if not fb.current_block.is_terminated:
             fb.emit(IROp.JUMP, None, (step_blk.block_id,), stmt.body.span)
 
         fb.current_block = step_blk
-        fb.emit(IROp.BINARY_OP, idx_slot, ("ADD", idx_slot, step_slot), stmt.span)
+        fb.emit(IROp.BINARY_OP, idx_slot, ("ADD", idx_slot, step_slot), stmt.span, type_hint="NUM")
         fb.emit(IROp.JUMP, None, (cond_blk.block_id,), stmt.span)
 
         fb.current_block = exit_blk
@@ -664,7 +785,7 @@ class WraithIRGenerator:
         )
         nil_k = fb.proto.add_constant(IRConstantKind.NIL)
         nil_tmp = fb.alloc_temp()
-        fb.emit(IROp.LOAD_CONST, nil_tmp, (nil_k,), stmt.span)
+        fb.emit(IROp.LOAD_CONST, nil_tmp, (nil_k,), stmt.span, type_hint="NIL")
         not_nil_tmp = fb.alloc_temp()
         fb.emit(IROp.BINARY_OP, not_nil_tmp, ("NE", res_base, nil_tmp), stmt.span)
         fb.emit(
@@ -675,6 +796,9 @@ class WraithIRGenerator:
         )
 
         fb.current_block = body_blk
+        outer_floor = len(fb.active_scopes)
+        gfor_scope = self.sem.node_to_scope.get(id(stmt))
+        fb.push_lexical_scope(gfor_scope)
         fb.emit(IROp.MOVE, ctrl_slot, (res_base,), stmt.span)
         for idx, sym in enumerate(loop_syms):
             self._emit_write_local(fb, sym.slot, res_base + idx, stmt.span, is_init=True)
@@ -683,10 +807,13 @@ class WraithIRGenerator:
             LoopContext(
                 break_block_id=exit_blk.block_id,
                 continue_block_id=cond_blk.block_id,
+                break_scope_floor=outer_floor,
+                continue_scope_floor=outer_floor,
             )
         )
-        self._lower_block(fb, stmt.body)
+        self._lower_block(fb, stmt.body, push_scope=False)
         fb.loop_stack.pop()
+        fb.pop_lexical_scope(stmt.body.span, emit_close=True)
         if not fb.current_block.is_terminated:
             fb.emit(IROp.JUMP, None, (cond_blk.block_id,), stmt.body.span)
 
@@ -696,25 +823,25 @@ class WraithIRGenerator:
         if isinstance(expr, NilLiteral):
             k = fb.proto.add_constant(IRConstantKind.NIL)
             dst = fb.alloc_temp()
-            fb.emit(IROp.LOAD_CONST, dst, (k,), expr.span)
+            fb.emit(IROp.LOAD_CONST, dst, (k,), expr.span, type_hint="NIL")
             return dst
 
         if isinstance(expr, BoolLiteral):
             k = fb.proto.add_constant(IRConstantKind.BOOL, expr.value)
             dst = fb.alloc_temp()
-            fb.emit(IROp.LOAD_CONST, dst, (k,), expr.span)
+            fb.emit(IROp.LOAD_CONST, dst, (k,), expr.span, type_hint="BOOL")
             return dst
 
         if isinstance(expr, NumberLiteral):
             k = fb.proto.add_constant(IRConstantKind.NUMBER, expr.value)
             dst = fb.alloc_temp()
-            fb.emit(IROp.LOAD_CONST, dst, (k,), expr.span)
+            fb.emit(IROp.LOAD_CONST, dst, (k,), expr.span, type_hint="NUM")
             return dst
 
         if isinstance(expr, StringLiteral):
             k = fb.proto.add_constant(IRConstantKind.STRING, expr.value)
             dst = fb.alloc_temp()
-            fb.emit(IROp.LOAD_CONST, dst, (k,), expr.span)
+            fb.emit(IROp.LOAD_CONST, dst, (k,), expr.span, type_hint="STR")
             return dst
 
         if isinstance(expr, VarargExpr):
@@ -729,7 +856,14 @@ class WraithIRGenerator:
             return dst
 
         if isinstance(expr, TypeAssertionExpr):
-            return self._lower_expr(fb, expr.expr)
+            inner_slot = self._lower_expr(fb, expr.expr)
+            nt = normalize_luau_type(expr.type_repr)
+            if nt.value in ("NUMBER", "STRING", "BOOL"):
+                hint_code = "NUM" if nt.value == "NUMBER" else ("STR" if nt.value == "STRING" else "BOOL")
+                dst = fb.alloc_temp()
+                fb.emit(IROp.MOVE, dst, (inner_slot,), expr.span, type_hint=hint_code)
+                return dst
+            return inner_slot
 
         if isinstance(expr, UnaryExpr):
             if expr.op == "()":
@@ -758,7 +892,7 @@ class WraithIRGenerator:
             tbl = self._lower_expr(fb, expr.table)
             k = fb.proto.add_constant(IRConstantKind.STRING, expr.field)
             k_slot = fb.alloc_temp()
-            fb.emit(IROp.LOAD_CONST, k_slot, (k,), expr.span)
+            fb.emit(IROp.LOAD_CONST, k_slot, (k,), expr.span, type_hint="STR")
             dst = fb.alloc_temp()
             fb.emit(IROp.GET_TABLE, dst, (tbl, k_slot), expr.span)
             return dst
@@ -779,7 +913,7 @@ class WraithIRGenerator:
         if isinstance(expr, FunctionExpr):
             child_fid = self._lower_child_function(fb, expr, expr.params, expr.body, expr.span)
             dst = fb.alloc_temp()
-            fb.emit(IROp.CLOSURE, dst, (child_fid,), expr.span)
+            fb.emit(IROp.CLOSURE, dst, (child_fid,), expr.span, type_hint="CLOSURE")
             return dst
 
         raise ValueError(f"Unsupported expression node: {expr}")
@@ -838,23 +972,23 @@ class WraithIRGenerator:
 
         first_k = fb.proto.add_constant(IRConstantKind.STRING, expr.segments[0])
         acc = fb.alloc_temp()
-        fb.emit(IROp.LOAD_CONST, acc, (first_k,), expr.span)
+        fb.emit(IROp.LOAD_CONST, acc, (first_k,), expr.span, type_hint="STR")
 
         for idx, sub_expr in enumerate(expr.expressions):
             val_slot = self._lower_expr(fb, sub_expr)
             str_slot = fb.alloc_temp()
-            fb.emit(IROp.CALL, str_slot, (tostring_fn, (val_slot,), False, 1), sub_expr.span)
+            fb.emit(IROp.CALL, str_slot, (tostring_fn, (val_slot,), False, 1), sub_expr.span, type_hint="STR")
             next_acc = fb.alloc_temp()
-            fb.emit(IROp.BINARY_OP, next_acc, ("CONCAT", acc, str_slot), sub_expr.span)
+            fb.emit(IROp.BINARY_OP, next_acc, ("CONCAT", acc, str_slot), sub_expr.span, type_hint="STR")
             acc = next_acc
 
             seg_str = expr.segments[idx + 1]
             if seg_str:
                 seg_k = fb.proto.add_constant(IRConstantKind.STRING, seg_str)
                 seg_slot = fb.alloc_temp()
-                fb.emit(IROp.LOAD_CONST, seg_slot, (seg_k,), expr.span)
+                fb.emit(IROp.LOAD_CONST, seg_slot, (seg_k,), expr.span, type_hint="STR")
                 next_acc2 = fb.alloc_temp()
-                fb.emit(IROp.BINARY_OP, next_acc2, ("CONCAT", acc, seg_slot), expr.span)
+                fb.emit(IROp.BINARY_OP, next_acc2, ("CONCAT", acc, seg_slot), expr.span, type_hint="STR")
                 acc = next_acc2
 
         return acc
@@ -872,7 +1006,7 @@ class WraithIRGenerator:
             recv_slot = self._lower_expr(fb, expr.receiver)
             m_k = fb.proto.add_constant(IRConstantKind.STRING, expr.method)
             m_k_slot = fb.alloc_temp()
-            fb.emit(IROp.LOAD_CONST, m_k_slot, (m_k,), expr.span)
+            fb.emit(IROp.LOAD_CONST, m_k_slot, (m_k,), expr.span, type_hint="STR")
             fn_slot = fb.alloc_temp()
             fb.emit(IROp.GET_TABLE, fn_slot, (recv_slot, m_k_slot), expr.span)
             rest_slots, last_multret = self._eval_arg_or_ret_list(fb, expr.args)
@@ -892,7 +1026,7 @@ class WraithIRGenerator:
         arr_hint = sum(1 for f in expr.fields if f.key is None)
         hash_hint = len(expr.fields) - arr_hint
         tbl_slot = fb.alloc_temp()
-        fb.emit(IROp.NEW_TABLE, tbl_slot, (arr_hint, hash_hint), expr.span)
+        fb.emit(IROp.NEW_TABLE, tbl_slot, (arr_hint, hash_hint), expr.span, type_hint="TABLE")
 
         arr_idx = 1
         for idx, field in enumerate(expr.fields):

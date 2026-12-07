@@ -154,6 +154,8 @@ def map_expr_children(expr: Expr, fn: Callable[[Expr], Expr], stmt_fn: Callable[
             is_vararg=expr.is_vararg,
             body=new_body,
             debug_name=expr.debug_name,
+            param_types=expr.param_types,
+            return_type=expr.return_type,
         )
     return expr
 
@@ -164,6 +166,7 @@ def map_stmt_children(stmt: Stmt, expr_fn: Callable[[Expr], Expr], block_fn: Cal
             span=stmt.span,
             names=stmt.names,
             values=tuple(expr_fn(v) for v in stmt.values),
+            var_types=stmt.var_types,
         )
     if isinstance(stmt, AssignStmt):
         return AssignStmt(
@@ -208,6 +211,7 @@ def map_stmt_children(stmt: Stmt, expr_fn: Callable[[Expr], Expr], block_fn: Cal
             limit_expr=expr_fn(stmt.limit_expr),
             step_expr=expr_fn(stmt.step_expr) if stmt.step_expr is not None else None,
             body=block_fn(stmt.body),
+            var_type=stmt.var_type,
         )
     if isinstance(stmt, GenericForStmt):
         return GenericForStmt(
@@ -215,6 +219,7 @@ def map_stmt_children(stmt: Stmt, expr_fn: Callable[[Expr], Expr], block_fn: Cal
             var_names=stmt.var_names,
             iter_exprs=tuple(expr_fn(e) for e in stmt.iter_exprs),
             body=block_fn(stmt.body),
+            var_types=stmt.var_types,
         )
     if isinstance(stmt, FunctionDeclStmt):
         return FunctionDeclStmt(
@@ -226,6 +231,8 @@ def map_stmt_children(stmt: Stmt, expr_fn: Callable[[Expr], Expr], block_fn: Cal
             is_vararg=stmt.is_vararg,
             body=block_fn(stmt.body),
             vm_hint=stmt.vm_hint,
+            param_types=stmt.param_types,
+            return_type=stmt.return_type,
         )
     if isinstance(stmt, LocalFunctionStmt):
         return LocalFunctionStmt(
@@ -235,6 +242,8 @@ def map_stmt_children(stmt: Stmt, expr_fn: Callable[[Expr], Expr], block_fn: Cal
             is_vararg=stmt.is_vararg,
             body=block_fn(stmt.body),
             vm_hint=stmt.vm_hint,
+            param_types=stmt.param_types,
+            return_type=stmt.return_type,
         )
     if isinstance(stmt, ReturnStmt):
         return ReturnStmt(span=stmt.span, values=tuple(expr_fn(v) for v in stmt.values))

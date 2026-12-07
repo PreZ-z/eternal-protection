@@ -1,6 +1,12 @@
 from dataclasses import dataclass
 
 from wraithbyte.diversification import WraithDRBG
+from wraithbyte.security.crypto import (
+    WraithCipherSpec,
+    encode_polymorphic_radix85,
+    encode_whitened_radix85,
+    wraith_duplex_encrypt,
+)
 
 
 _B85_ALPHABET = tuple(chr(c) for c in range(33, 118))
@@ -14,7 +20,48 @@ def encode_encrypted_base85_blob(
     fallback_key: int,
     feistel_k1: int = 5,
     feistel_k2: int = 11,
-) -> str:
+    cipher_spec: WraithCipherSpec | None = None,
+    nonce: int = 0,
+    domain_tag: int = 0,
+    whiten_init: int | None = None,
+    whiten_mult: int | None = None,
+) -> tuple[str, int]:
+    if cipher_spec is not None:
+        ct, aead_tag = wraith_duplex_encrypt(raw_blob, cipher_spec, nonce, domain_tag)
+        cur_init = initial_key & 0xFF
+        if cur_init == 0:
+            cur_init = fallback_key & 0xFF
+        for _attempt in range(255):
+            state = cur_init
+            framed = bytearray(len(ct) + 1)
+            framed[0] = state
+            for idx, b in enumerate(ct):
+                if state == 0:
+                    state = fallback_key & 0xFF
+                L = (b >> 4) & 0x0F
+                R = b & 0x0F
+                r1 = ((R * feistel_k1) + (state & 0x0F) + (idx & 0x0F)) & 0x0F
+                L, R = R, (L + r1) & 0x0F
+                r2 = ((R * feistel_k2) + ((state >> 4) & 0x0F) + ((idx >> 4) & 0x0F)) & 0x0F
+                L, R = R, (L + r2) & 0x0F
+                feistel_b = ((L << 4) | R) & 0xFF
+                enc_b = (feistel_b + state) & 0xFF
+                framed[idx + 1] = enc_b
+                state = (state * mult_key + add_key + enc_b) & 0xFF
+            if whiten_init is not None and whiten_mult is not None:
+                b85_str = encode_whitened_radix85(
+                    bytes(framed),
+                    cipher_spec.alphabet,
+                    whiten_init,
+                    whiten_mult,
+                )
+            else:
+                b85_str = encode_polymorphic_radix85(bytes(framed), cipher_spec.alphabet)
+            if "]==]" not in b85_str and "]=======]" not in b85_str:
+                return b85_str, aead_tag
+            cur_init = ((cur_init + 17) & 0xFF) or (fallback_key & 0xFF)
+        return b85_str, aead_tag
+
     state = initial_key & 0xFF
     if state == 0:
         state = fallback_key & 0xFF
@@ -81,7 +128,7 @@ def encode_encrypted_base85_blob(
         chunk = [_B85_ALPHABET[c0], _B85_ALPHABET[c1], _B85_ALPHABET[c2], _B85_ALPHABET[c3], _B85_ALPHABET[c4]]
         out_chars.extend(chunk[: rem + 1])
 
-    return "".join(out_chars)
+    return "".join(out_chars), 0
 
 
 def apply_outer_xor(blob: bytes, iv: int, mult: int, add: int) -> bytes:
@@ -93,11 +140,13 @@ def apply_outer_xor(blob: bytes, iv: int, mult: int, add: int) -> bytes:
     return bytes(out)
 
 
-def compute_blob_hash(blob: bytes) -> int:
-    h = 2166136261
+def compute_blob_hash(blob: bytes, init_val: int = 0x5A39B7C1, rot_amt: int = 5) -> int:
+    h = init_val & 0xFFFFFFFF
+    r = max(1, min(31, rot_amt))
+    inv_r = 32 - r
     for b in blob:
-        h_lo = (h << 5) & 0xFFFFFFFF
-        h_hi = (h >> 27) & 0xFFFFFFFF
+        h_lo = (h << r) & 0xFFFFFFFF
+        h_hi = (h >> inv_r) & 0xFFFFFFFF
         h = ((h_lo | h_hi) ^ b) & 0xFFFFFFFF
     return h
 
@@ -140,6 +189,11 @@ class OpaqueRuntimeLayout:
     outer_xor_add_b: int = 0x2B
     header_order_a: int = 0
     header_order_b: int = 0
+    duplex_nonce_a: int = 0xA1B2C3D4
+    duplex_domain_a: int = 0x57423141
+    duplex_nonce_b: int = 0xD4C3B2A1
+    duplex_domain_b: int = 0x57423142
+    cipher_spec: WraithCipherSpec | None = None
 
     @classmethod
     def from_seed(cls, master_seed: bytes) -> "OpaqueRuntimeLayout":
@@ -150,13 +204,15 @@ class OpaqueRuntimeLayout:
 
         vma_p = tuple(drbg.shuffle([1, 2, 3, 4]))
         vmb_p = tuple(drbg.shuffle([1, 2, 3]))
-        pa_k = tuple(drbg.shuffle(list(range(1, 10))))
-        pb_k = tuple(drbg.shuffle(list(range(1, 10))))
+        pa_k = tuple(drbg.shuffle(list(range(1, 18))))
+        pb_k = tuple(drbg.shuffle(list(range(1, 18))))
         cd_k = drbg.shuffle([1, 2, 3, 4])
         up_k = drbg.shuffle([1, 2, 3])
 
         t_tag = -(drbg.rand_range(1000, 90000))
         t_len = -(drbg.rand_range(90001, 180000))
+
+        cipher_spec = WraithCipherSpec.from_seed(master_seed)
 
         return cls(
             b85_init_a=drbg.rand_range(19, 250),
@@ -195,4 +251,9 @@ class OpaqueRuntimeLayout:
             outer_xor_add_b=drbg.rand_range(1, 253),
             header_order_a=drbg.rand_range(0, 4),
             header_order_b=drbg.rand_range(0, 4),
+            duplex_nonce_a=drbg.rand_u32() | 0x01010101,
+            duplex_domain_a=drbg.rand_u32() | 0x10000001,
+            duplex_nonce_b=drbg.rand_u32() | 0x02020202,
+            duplex_domain_b=drbg.rand_u32() | 0x20000001,
+            cipher_spec=cipher_spec,
         )

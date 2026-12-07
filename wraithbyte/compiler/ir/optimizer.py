@@ -13,6 +13,7 @@ from wraithbyte.compiler.analysis import (
     _inst_uses,
     _make_const,
 )
+from wraithbyte.compiler.analysis.types import WraithTypeInferencePass
 from wraithbyte.compiler.ir.nodes import (
     IRBasicBlock,
     IRConstantKind,
@@ -320,70 +321,66 @@ class TempSlotCompactionPass:
         liveness = LivenessAnalysis().compute(proto)
         num_locals = proto.num_locals
 
-        inst_number: dict[tuple[int, int], int] = {}
-        counter = 0
+        contiguous_slots: set[int] = set()
+        seen_temps: set[int] = set()
         for blk in proto.blocks:
-            for idx, inst in enumerate(blk.instructions):
-                inst_number[(blk.block_id, idx)] = counter
-                counter += 1
-
-        first_def: dict[int, int] = {}
-        last_use: dict[int, int] = {}
-
-        for blk in proto.blocks:
-            bid = blk.block_id
-            _, live_out = liveness[bid]
-            for slot in live_out:
-                if slot >= num_locals:
-                    base = inst_number.get((bid, len(blk.instructions) - 1), 0)
-                    if slot not in last_use or base > last_use[slot]:
-                        last_use[slot] = base
-
-            for idx, inst in enumerate(blk.instructions):
-                n = inst_number[(bid, idx)]
+            for inst in blk.instructions:
                 defs = _inst_defs(inst, proto.total_slots)
                 uses = _inst_uses(inst)
-                for s in defs:
+                if inst.op in (IROp.CALL, IROp.PREP_ITER, IROp.VARARG):
+                    for s in defs:
+                        if s >= num_locals:
+                            contiguous_slots.add(s)
+                for s in defs | uses:
                     if s >= num_locals:
-                        if s not in first_def or n < first_def[s]:
-                            first_def[s] = n
-                for s in uses:
-                    if s >= num_locals:
-                        if s not in last_use or n > last_use[s]:
-                            last_use[s] = n
+                        seen_temps.add(s)
 
-        temp_slots = sorted(set(first_def.keys()) | set(last_use.keys()))
+        temp_slots = sorted(seen_temps - contiguous_slots)
         if not temp_slots:
             return False
 
-        intervals = []
-        for slot in temp_slots:
-            start = first_def.get(slot, 0)
-            end = last_use.get(slot, start)
-            intervals.append((start, end, slot))
+        adj: dict[int, set[int]] = {s: set() for s in temp_slots}
 
-        intervals.sort(key=lambda x: x[0])
+        def add_edge(u: int, v: int) -> None:
+            if u != v:
+                adj[u].add(v)
+                adj[v].add(u)
 
-        free_slots: list[int] = []
-        active: list[tuple[int, int]] = []
+        for blk in proto.blocks:
+            live_in, live_out = liveness[blk.block_id]
+            in_t = [s for s in live_in if s in adj]
+            for i, u in enumerate(in_t):
+                for v in in_t[i + 1 :]:
+                    add_edge(u, v)
+
+            live: set[int] = {s for s in live_out if s in adj}
+            out_t = list(live)
+            for i, u in enumerate(out_t):
+                for v in out_t[i + 1 :]:
+                    add_edge(u, v)
+
+            for inst in reversed(blk.instructions):
+                defs_t = [s for s in _inst_defs(inst, proto.total_slots) if s in adj]
+                uses_t = [s for s in _inst_uses(inst) if s in adj]
+                for i, d1 in enumerate(defs_t):
+                    for v in live:
+                        add_edge(d1, v)
+                    for d2 in defs_t[i + 1 :]:
+                        add_edge(d1, d2)
+                for d in defs_t:
+                    live.discard(d)
+                for u in uses_t:
+                    for v in live:
+                        add_edge(u, v)
+                    live.add(u)
+
         remapping: dict[int, int] = {}
-        next_new_slot = num_locals
-
-        for start, end, old_slot in intervals:
-            expired = [(e, ns) for (e, ns) in active if e < start]
-            remaining = [(e, ns) for (e, ns) in active if e >= start]
-            for e, ns in expired:
-                free_slots.append(ns)
-            active = remaining
-
-            if free_slots:
-                new_slot = free_slots.pop(0)
-            else:
-                new_slot = next_new_slot
-                next_new_slot += 1
-
-            remapping[old_slot] = new_slot
-            active.append((end, new_slot))
+        for old_slot in temp_slots:
+            forbidden = {remapping[nb] for nb in adj[old_slot] if nb in remapping}
+            cand = num_locals
+            while cand in forbidden or cand in contiguous_slots:
+                cand += 1
+            remapping[old_slot] = cand
 
         if all(remapping.get(s, s) == s for s in temp_slots):
             return False
@@ -396,16 +393,29 @@ class TempSlotCompactionPass:
         for blk in proto.blocks:
             new_insts: list[IRInstruction] = []
             for inst in blk.instructions:
-                new_dst = remap_slot(inst.dst) if inst.dst is not None and inst.dst >= num_locals else inst.dst
+                if inst.op in (IROp.CALL, IROp.PREP_ITER, IROp.VARARG):
+                    new_dst = inst.dst
+                else:
+                    new_dst = remap_slot(inst.dst) if inst.dst is not None and inst.dst >= num_locals else inst.dst
                 new_args = _remap_args(inst, remap_slot)
                 new_insts.append(IRInstruction(inst.op, new_dst, new_args, inst.span))
             blk.instructions = new_insts
 
-        new_num_temps = next_new_slot - num_locals
+        max_slot = num_locals - 1
+        for blk in proto.blocks:
+            for inst in blk.instructions:
+                for s in _inst_defs(inst, proto.total_slots):
+                    if s > max_slot:
+                        max_slot = s
+                for s in _inst_uses(inst):
+                    if s > max_slot:
+                        max_slot = s
+
+        new_num_temps = max(0, max_slot + 1 - num_locals)
         if new_num_temps < proto.num_temps:
             proto.num_temps = new_num_temps
             return True
-        return False
+        return True
 
 
 def _remap_args(inst: IRInstruction, remap: Any) -> tuple:
@@ -500,4 +510,5 @@ class IROptimizer:
                     break
             TempSlotCompactionPass().run(proto)
             _rebuild_predecessors(proto)
+            WraithTypeInferencePass().run_proto(proto)
         return module

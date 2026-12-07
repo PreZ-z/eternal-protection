@@ -525,6 +525,7 @@ class ScopeAwareRenamer:
                 span=stmt.span,
                 names=new_names,
                 values=new_vals,
+                var_types=stmt.var_types,
             )
 
         if isinstance(stmt, LocalFunctionStmt):
@@ -538,6 +539,8 @@ class ScopeAwareRenamer:
                 is_vararg=stmt.is_vararg,
                 body=self._rewrite_block(stmt.body),
                 vm_hint=stmt.vm_hint,
+                param_types=stmt.param_types,
+                return_type=stmt.return_type,
             )
 
         if isinstance(stmt, FunctionDeclStmt):
@@ -554,6 +557,8 @@ class ScopeAwareRenamer:
                 is_vararg=stmt.is_vararg,
                 body=self._rewrite_block(stmt.body),
                 vm_hint=stmt.vm_hint,
+                param_types=stmt.param_types,
+                return_type=stmt.return_type,
             )
 
         if isinstance(stmt, AssignStmt):
@@ -743,6 +748,8 @@ class ScopeAwareRenamer:
                 is_vararg=expr.is_vararg,
                 body=self._rewrite_block(expr.body),
                 debug_name="<anonymous>",
+                param_types=expr.param_types,
+                return_type=expr.return_type,
             )
 
         return expr

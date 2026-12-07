@@ -55,8 +55,11 @@ class LocalSymbol:
     name: str
     slot: int
     func_id: int
+    scope_id: int = 0
+    type_annotation: str | None = None
     is_captured: bool = False
     is_used: bool = False
+    is_mutated: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,7 +81,10 @@ class ResolvedSymbol:
 @dataclass
 class BlockScope:
     parent: "BlockScope | None"
+    scope_id: int = 0
+    depth: int = 0
     locals_by_name: dict[str, LocalSymbol] = field(default_factory=dict)
+    declared_locals: list[LocalSymbol] = field(default_factory=list)
 
 
 @dataclass
@@ -91,17 +97,40 @@ class FunctionScope:
     current_block: BlockScope
     locals_list: list[LocalSymbol] = field(default_factory=list)
     upvalues: list[UpvalueBinding] = field(default_factory=list)
+    all_scopes: list[BlockScope] = field(default_factory=list)
+    param_types: tuple[str | None, ...] = ()
+    return_type: str | None = None
+    vm_hint: str | None = None
     loop_depth: int = 0
+    _next_scope_id: int = 1
 
-    def declare_local(self, name: str) -> LocalSymbol:
+    def __post_init__(self) -> None:
+        if not self.all_scopes:
+            self.all_scopes.append(self.root_block)
+
+    def declare_local(self, name: str, type_annotation: str | None = None) -> LocalSymbol:
         slot = len(self.locals_list)
-        sym = LocalSymbol(name=name, slot=slot, func_id=self.func_id)
+        sym = LocalSymbol(
+            name=name,
+            slot=slot,
+            func_id=self.func_id,
+            scope_id=self.current_block.scope_id,
+            type_annotation=type_annotation,
+        )
         self.locals_list.append(sym)
         self.current_block.locals_by_name[name] = sym
+        self.current_block.declared_locals.append(sym)
         return sym
 
     def push_block(self) -> BlockScope:
-        blk = BlockScope(parent=self.current_block)
+        sid = self._next_scope_id
+        self._next_scope_id += 1
+        blk = BlockScope(
+            parent=self.current_block,
+            scope_id=sid,
+            depth=self.current_block.depth + 1,
+        )
+        self.all_scopes.append(blk)
         self.current_block = blk
         return blk
 
@@ -141,6 +170,7 @@ class SemanticAnalysisResult:
     ident_resolutions: dict[int, ResolvedSymbol]
     decl_symbols: dict[int, list[LocalSymbol]]
     unused_locals: frozenset[tuple[int, int]] = frozenset()
+    node_to_scope: dict[int, BlockScope] = field(default_factory=dict)
 
 
 class LuauSemanticAnalyzer:
@@ -150,11 +180,12 @@ class LuauSemanticAnalyzer:
         self.node_to_func_id: dict[int, int] = {}
         self.ident_resolutions: dict[int, ResolvedSymbol] = {}
         self.decl_symbols: dict[int, list[LocalSymbol]] = {}
+        self.node_to_scope: dict[int, BlockScope] = {}
         self._current_func: FunctionScope | None = None
         self._next_func_id = 0
 
     def analyze(self, program: Program) -> SemanticAnalysisResult:
-        root_block = BlockScope(parent=None)
+        root_block = BlockScope(parent=None, scope_id=0, depth=0)
         top_func = FunctionScope(
             func_id=self._alloc_func_id(),
             debug_name="<main>",
@@ -165,6 +196,7 @@ class LuauSemanticAnalyzer:
         )
         self.function_scopes[top_func.func_id] = top_func
         self.node_to_func_id[id(program)] = top_func.func_id
+        self.node_to_scope[id(program.body)] = root_block
         self._current_func = top_func
 
         self._analyze_block(program.body, push_new_scope=False)
@@ -183,6 +215,7 @@ class LuauSemanticAnalyzer:
             ident_resolutions=self.ident_resolutions,
             decl_symbols=self.decl_symbols,
             unused_locals=frozenset(unused),
+            node_to_scope=self.node_to_scope,
         )
 
     def _alloc_func_id(self) -> int:
@@ -190,10 +223,12 @@ class LuauSemanticAnalyzer:
         self._next_func_id += 1
         return fid
 
-    def _resolve_name(self, func: FunctionScope, name: str) -> ResolvedSymbol:
+    def _resolve_name(self, func: FunctionScope, name: str, is_write: bool = False) -> ResolvedSymbol:
         local_sym = func.lookup_local(name)
         if local_sym is not None:
             local_sym.is_used = True
+            if is_write:
+                local_sym.is_mutated = True
             return ResolvedSymbol(
                 name=name,
                 storage=SymbolStorage.LOCAL,
@@ -202,10 +237,12 @@ class LuauSemanticAnalyzer:
             )
 
         if func.parent is not None:
-            parent_resolved = self._resolve_name(func.parent, name)
+            parent_resolved = self._resolve_name(func.parent, name, is_write=is_write)
             if parent_resolved.storage == SymbolStorage.LOCAL:
                 assert parent_resolved.local_symbol is not None
                 parent_resolved.local_symbol.is_captured = True
+                if is_write:
+                    parent_resolved.local_symbol.is_mutated = True
                 up_idx = func.register_upvalue(
                     name=name,
                     in_stack=True,
@@ -218,6 +255,8 @@ class LuauSemanticAnalyzer:
                     local_symbol=parent_resolved.local_symbol,
                 )
             if parent_resolved.storage == SymbolStorage.UPVALUE:
+                if is_write and parent_resolved.local_symbol is not None:
+                    parent_resolved.local_symbol.is_mutated = True
                 up_idx = func.register_upvalue(
                     name=name,
                     in_stack=False,
@@ -235,11 +274,22 @@ class LuauSemanticAnalyzer:
     def _analyze_block(self, block: Block, push_new_scope: bool = True) -> None:
         assert self._current_func is not None
         if push_new_scope:
-            self._current_func.push_block()
+            blk_scope = self._current_func.push_block()
+            self.node_to_scope[id(block)] = blk_scope
+        else:
+            self.node_to_scope[id(block)] = self._current_func.current_block
         for stmt in block.statements:
             self._analyze_stmt(stmt)
         if push_new_scope:
             self._current_func.pop_block()
+
+    def _analyze_lvalue_target(self, target: Expr) -> None:
+        assert self._current_func is not None
+        if isinstance(target, Identifier):
+            resolved = self._resolve_name(self._current_func, target.name, is_write=True)
+            self.ident_resolutions[id(target)] = resolved
+            return
+        self._analyze_expr(target)
 
     def _analyze_stmt(self, stmt: Stmt) -> None:
         assert self._current_func is not None
@@ -248,28 +298,35 @@ class LuauSemanticAnalyzer:
             for val in stmt.values:
                 self._analyze_expr(val)
             syms: list[LocalSymbol] = []
-            for name in stmt.names:
-                syms.append(self._current_func.declare_local(name))
+            for idx, name in enumerate(stmt.names):
+                t_ann = stmt.var_types[idx] if idx < len(stmt.var_types) else None
+                syms.append(self._current_func.declare_local(name, type_annotation=t_ann))
             self.decl_symbols[id(stmt)] = syms
             return
 
         if isinstance(stmt, LocalFunctionStmt):
-            sym = self._current_func.declare_local(stmt.name)
+            sym = self._current_func.declare_local(stmt.name, type_annotation="function")
             self.decl_symbols[id(stmt)] = [sym]
             self._analyze_child_function(
                 node=stmt,
                 debug_name=stmt.name,
                 params=stmt.params,
+                param_types=stmt.param_types,
+                return_type=stmt.return_type,
+                vm_hint=stmt.vm_hint,
                 is_vararg=stmt.is_vararg,
                 body=stmt.body,
             )
             return
 
         if isinstance(stmt, FunctionDeclStmt):
-            resolved = self._resolve_name(self._current_func, stmt.base_name)
+            is_direct_var = (not stmt.field_chain) and (stmt.method_name is None)
+            resolved = self._resolve_name(self._current_func, stmt.base_name, is_write=is_direct_var)
             self.ident_resolutions[id(stmt)] = resolved
             extra_params = ("self",) if stmt.method_name is not None else ()
+            extra_types: tuple[str | None, ...] = ("table",) if stmt.method_name is not None else ()
             full_params = extra_params + stmt.params
+            full_types = extra_types + stmt.param_types if stmt.param_types else ()
             debug_parts = [stmt.base_name, *stmt.field_chain]
             if stmt.method_name:
                 debug_parts.append(stmt.method_name)
@@ -277,6 +334,9 @@ class LuauSemanticAnalyzer:
                 node=stmt,
                 debug_name=".".join(debug_parts),
                 params=full_params,
+                param_types=full_types,
+                return_type=stmt.return_type,
+                vm_hint=stmt.vm_hint,
                 is_vararg=stmt.is_vararg,
                 body=stmt.body,
             )
@@ -284,13 +344,13 @@ class LuauSemanticAnalyzer:
 
         if isinstance(stmt, AssignStmt):
             for target in stmt.targets:
-                self._analyze_expr(target)
+                self._analyze_lvalue_target(target)
             for val in stmt.values:
                 self._analyze_expr(val)
             return
 
         if isinstance(stmt, CompoundAssignStmt):
-            self._analyze_expr(stmt.target)
+            self._analyze_lvalue_target(stmt.target)
             self._analyze_expr(stmt.value)
             return
 
@@ -321,7 +381,9 @@ class LuauSemanticAnalyzer:
 
         if isinstance(stmt, RepeatStmt):
             self._current_func.loop_depth += 1
-            self._current_func.push_block()
+            rep_scope = self._current_func.push_block()
+            self.node_to_scope[id(stmt)] = rep_scope
+            self.node_to_scope[id(stmt.body)] = rep_scope
             for s in stmt.body.statements:
                 self._analyze_stmt(s)
             self._analyze_expr(stmt.condition)
@@ -335,8 +397,12 @@ class LuauSemanticAnalyzer:
             if stmt.step_expr is not None:
                 self._analyze_expr(stmt.step_expr)
             self._current_func.loop_depth += 1
-            self._current_func.push_block()
-            loop_sym = self._current_func.declare_local(stmt.var_name)
+            for_scope = self._current_func.push_block()
+            self.node_to_scope[id(stmt)] = for_scope
+            loop_sym = self._current_func.declare_local(
+                stmt.var_name,
+                type_annotation=stmt.var_type or "number",
+            )
             self.decl_symbols[id(stmt)] = [loop_sym]
             self._analyze_block(stmt.body, push_new_scope=False)
             self._current_func.pop_block()
@@ -347,8 +413,12 @@ class LuauSemanticAnalyzer:
             for expr in stmt.iter_exprs:
                 self._analyze_expr(expr)
             self._current_func.loop_depth += 1
-            self._current_func.push_block()
-            syms = [self._current_func.declare_local(v) for v in stmt.var_names]
+            gfor_scope = self._current_func.push_block()
+            self.node_to_scope[id(stmt)] = gfor_scope
+            syms: list[LocalSymbol] = []
+            for idx, v in enumerate(stmt.var_names):
+                vt = stmt.var_types[idx] if idx < len(stmt.var_types) else None
+                syms.append(self._current_func.declare_local(v, type_annotation=vt))
             self.decl_symbols[id(stmt)] = syms
             self._analyze_block(stmt.body, push_new_scope=False)
             self._current_func.pop_block()
@@ -388,9 +458,12 @@ class LuauSemanticAnalyzer:
         params: tuple[str, ...],
         is_vararg: bool,
         body: Block,
+        param_types: tuple[str | None, ...] = (),
+        return_type: str | None = None,
+        vm_hint: str | None = None,
     ) -> None:
         parent_func = self._current_func
-        root_blk = BlockScope(parent=None)
+        root_blk = BlockScope(parent=None, scope_id=0, depth=0)
         child_func = FunctionScope(
             func_id=self._alloc_func_id(),
             debug_name=debug_name,
@@ -398,12 +471,19 @@ class LuauSemanticAnalyzer:
             is_vararg=is_vararg,
             root_block=root_blk,
             current_block=root_blk,
+            param_types=param_types,
+            return_type=return_type,
+            vm_hint=vm_hint,
         )
         self.function_scopes[child_func.func_id] = child_func
         self.node_to_func_id[id(node)] = child_func.func_id
+        self.node_to_scope[id(body)] = root_blk
 
         self._current_func = child_func
-        param_syms = [child_func.declare_local(p) for p in params]
+        param_syms: list[LocalSymbol] = []
+        for idx, p in enumerate(params):
+            pt = param_types[idx] if idx < len(param_types) else None
+            param_syms.append(child_func.declare_local(p, type_annotation=pt))
         self.decl_symbols[id(body)] = param_syms
         self._analyze_block(body, push_new_scope=False)
         self._current_func = parent_func
@@ -424,7 +504,7 @@ class LuauSemanticAnalyzer:
             return
 
         if isinstance(expr, Identifier):
-            resolved = self._resolve_name(self._current_func, expr.name)
+            resolved = self._resolve_name(self._current_func, expr.name, is_write=False)
             self.ident_resolutions[id(expr)] = resolved
             return
 
@@ -495,6 +575,8 @@ class LuauSemanticAnalyzer:
                 node=expr,
                 debug_name=expr.debug_name,
                 params=expr.params,
+                param_types=expr.param_types,
+                return_type=expr.return_type,
                 is_vararg=expr.is_vararg,
                 body=expr.body,
             )

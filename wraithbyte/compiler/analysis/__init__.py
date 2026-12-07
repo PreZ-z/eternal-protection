@@ -4,8 +4,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
-from wraithbyte.compiler.ir import IRFunctionProto, IRModule, IROp
-from wraithbyte.compiler.ir.nodes import IRConstantKind
+from wraithbyte.compiler.ir.nodes import IRConstantKind, IRFunctionProto, IRModule, IROp
 
 
 @dataclass(frozen=True)
@@ -96,9 +95,9 @@ def _inst_defs(inst, proto_total_slots: int) -> frozenset[int]:
         if dst is None:
             return frozenset()
         num_results = args[0]
-        if num_results == -1:
+        if num_results == -1 or num_results <= 0:
             return frozenset({dst})
-        return frozenset({dst})
+        return frozenset(range(dst, dst + num_results))
 
     if op == IROp.BOX_CELL:
         return frozenset()
@@ -120,6 +119,9 @@ def _inst_uses(inst) -> frozenset[int]:
 
     if op == IROp.BOX_CELL:
         return frozenset({args[0]})
+
+    if op in (IROp.CLOSE_SCOPE, IROp.ENV_GUARD):
+        return frozenset()
 
     if op == IROp.GET_CELL:
         return frozenset({args[0]})
@@ -392,6 +394,8 @@ class ConstantPropAnalysis:
         return result
 
 
+from wraithbyte.compiler.analysis.types import WraithTypeInferencePass, normalize_luau_type
+
 __all__ = [
     "FunctionMetrics",
     "FunctionClassifier",
@@ -399,6 +403,8 @@ __all__ = [
     "DominatorTree",
     "ConstantLattice",
     "ConstantPropAnalysis",
+    "WraithTypeInferencePass",
+    "normalize_luau_type",
     "BOTTOM",
     "NIL_CONST",
 ]

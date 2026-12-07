@@ -68,6 +68,17 @@ class VMADiversificationProfile:
     const_stride: int = 13
     str_iv_lo: int = 7
     str_iv_hi: int = 13
+    word_slice_id: int = 0
+    section_order_id: int = 0
+    const_tags: tuple[int, ...] = (0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7)
+    pool_secret_lo: int = 0x13579BDF
+    pool_secret_hi: int = 0x2468ACE1
+    proto_secret_root: int = 0x9E3779B9
+    decoder_guard_seed: int = 0x517CC1B7
+    cfg_ratchet_rot: int = 7
+    cfg_ratchet_add: int = 0x9E3779B9
+    pad_rot_hi: int = 13
+    header_perm: tuple[int, int, int, int] = (0, 1, 2, 3)
 
 
 @dataclass(frozen=True)
@@ -86,6 +97,17 @@ class VMBDiversificationProfile:
     const_stride: int = 17
     str_iv_lo: int = 11
     str_iv_hi: int = 17
+    varint_radix_bits: int = 7
+    section_order_id: int = 0
+    const_tags: tuple[int, ...] = (0x10, 0x20, 0x21, 0x30, 0x40, 0x41, 0x50, 0x51)
+    pool_secret_lo: int = 0x31415927
+    pool_secret_hi: int = 0x27182819
+    proto_secret_root: int = 0x85EBCA6B
+    decoder_guard_seed: int = 0x6C62272E
+    autokey_rot: int = 5
+    autokey_add: int = 0x85EBCA6B
+    dispatch_xor_mask: int = 0x5A
+    header_perm: tuple[int, int, int, int] = (0, 1, 2, 3)
 
 
 @dataclass(frozen=True)
@@ -97,6 +119,8 @@ class BuildDiversificationConfig:
     vm_b_profile: VMBDiversificationProfile
     auth_key: bytes
     build_metadata_bytes: bytes = b""
+    epoch_token: int = 0
+    feature_mask: int = 0xFF
 
     @classmethod
     def create(
@@ -152,16 +176,28 @@ class BuildDiversificationConfig:
         const_key_a = drbg_a.rand_range(17, 251)
 
         drbg_a_mix = WraithDRBG(master_seed, "VM_A_MIXING_V1")
-        a_pmix_lo = drbg_a_mix.rand_u32() | 1
-        a_pmix_hi = drbg_a_mix.rand_u32() | 1
-        a_imix_lo = drbg_a_mix.rand_u32() | 1
-        a_imix_hi = drbg_a_mix.rand_u32() | 1
+        a_pmix_lo = (drbg_a_mix.rand_range(0x1001, 0x7FFF) * 2 + 1) & 0xFFFF
+        a_pmix_hi = (drbg_a_mix.rand_range(0x1001, 0x7FFF) * 2 + 1) & 0xFFFF
+        a_imix_lo = (drbg_a_mix.rand_range(0x1001, 0x7FFF) * 2 + 1) & 0xFFFF
+        a_imix_hi = (drbg_a_mix.rand_range(0x1001, 0x7FFF) * 2 + 1) & 0xFFFF
         a_const_stride = drbg_a_mix.rand_range(11, 251) | 1
         drbg_a_iv = WraithDRBG(master_seed, "VM_A_STR_IV_V1")
         a_str_iv_lo = drbg_a_iv.rand_range(3, 251) | 1
         a_str_iv_hi = drbg_a_iv.rand_range(3, 251) | 1
         drbg_a_shuf = WraithDRBG(master_seed, "VM_A_HANDLER_SHUFFLE_V1")
         a_handler_shuffle = tuple(drbg_a_shuf.shuffle(list(vma_mnemonics)))
+
+        drbg_a_fmt = WraithDRBG(master_seed, "VM_A_FORMAT_V2")
+        a_word_slice = drbg_a_fmt.rand_range(0, 4)
+        a_sec_order = drbg_a_fmt.rand_range(0, 6)
+        a_tags = tuple(drbg_a_fmt.sample_unique_u8(6, start=12, end=244))
+        a_pool_lo = drbg_a_fmt.rand_u32() | 0x01010101
+        a_pool_hi = drbg_a_fmt.rand_u32() | 0x02020201
+        a_proto_root = drbg_a_fmt.rand_u32() | 0x05050501
+        a_dec_guard = drbg_a_fmt.rand_u32() | 0x11111111
+        a_cfg_rot = drbg_a_fmt.rand_range(3, 29)
+        a_cfg_add = drbg_a_fmt.rand_u32() | 1
+        a_pad_rot = drbg_a_fmt.rand_range(5, 27)
 
         drbg_b = WraithDRBG(master_seed, "VM_B_PROFILE_V1")
         b_pool = drbg_b.sample_unique_u8(len(vmb_mnemonics) * 2 + 12, start=5, end=248)
@@ -194,17 +230,30 @@ class BuildDiversificationConfig:
         drbg_b_shuf = WraithDRBG(master_seed, "VM_B_HANDLER_SHUFFLE_V1")
         b_handler_shuffle = tuple(drbg_b_shuf.shuffle(list(vmb_mnemonics)))
 
+        drbg_b_fmt = WraithDRBG(master_seed, "VM_B_FORMAT_V2")
+        b_radix_bits = [6, 7][drbg_b_fmt.rand_range(0, 2)]
+        b_sec_order = drbg_b_fmt.rand_range(0, 6)
+        b_tags = tuple(drbg_b_fmt.sample_unique_u8(6, start=14, end=246))
+        b_pool_lo = drbg_b_fmt.rand_u32() | 0x03030301
+        b_pool_hi = drbg_b_fmt.rand_u32() | 0x07070701
+        b_proto_root = drbg_b_fmt.rand_u32() | 0x09090901
+        b_dec_guard = drbg_b_fmt.rand_u32() | 0x22222221
+        b_autokey_rot = drbg_b_fmt.rand_range(3, 29)
+        b_autokey_add = drbg_b_fmt.rand_u32() | 1
+        b_disp_xor = drbg_b_fmt.rand_range(17, 239)
+
         drbg_auth = WraithDRBG(master_seed, "INTEGRITY_AUTH_KEY_V1")
         auth_key = drbg_auth.randbytes(32)
 
-        meta_drbg = WraithDRBG(master_seed, "BUILD_METADATA_V1")
-        meta_ts = meta_drbg.rand_u32()
+        meta_drbg = WraithDRBG(master_seed, "BUILD_METADATA_V2")
+        meta_ts = meta_drbg.rand_u32() | 0x01000001
+        feat_mask = 0x000103FF | ((a_word_slice & 0x3) << 12) | ((b_radix_bits & 0xF) << 16)
         meta_fp = meta_drbg.randbytes(4)
         metadata = (
             b"WBMD"
             + uuid.UUID(build_uuid).bytes
             + struct.pack(">Q", meta_ts)
-            + struct.pack(">I", 0xFF)
+            + struct.pack(">I", feat_mask)
             + meta_fp
         )
 
@@ -229,6 +278,16 @@ class BuildDiversificationConfig:
                 const_stride=a_const_stride,
                 str_iv_lo=a_str_iv_lo,
                 str_iv_hi=a_str_iv_hi,
+                word_slice_id=a_word_slice,
+                section_order_id=a_sec_order,
+                const_tags=a_tags,
+                pool_secret_lo=a_pool_lo,
+                pool_secret_hi=a_pool_hi,
+                proto_secret_root=a_proto_root,
+                decoder_guard_seed=a_dec_guard,
+                cfg_ratchet_rot=a_cfg_rot,
+                cfg_ratchet_add=a_cfg_add,
+                pad_rot_hi=a_pad_rot,
             ),
             vm_b_profile=VMBDiversificationProfile(
                 opcode_map=b_map,
@@ -245,7 +304,19 @@ class BuildDiversificationConfig:
                 const_stride=b_const_stride,
                 str_iv_lo=b_str_iv_lo,
                 str_iv_hi=b_str_iv_hi,
+                varint_radix_bits=b_radix_bits,
+                section_order_id=b_sec_order,
+                const_tags=b_tags,
+                pool_secret_lo=b_pool_lo,
+                pool_secret_hi=b_pool_hi,
+                proto_secret_root=b_proto_root,
+                decoder_guard_seed=b_dec_guard,
+                autokey_rot=b_autokey_rot,
+                autokey_add=b_autokey_add,
+                dispatch_xor_mask=b_disp_xor,
             ),
             auth_key=auth_key,
             build_metadata_bytes=metadata,
+            epoch_token=meta_ts,
+            feature_mask=feat_mask,
         )

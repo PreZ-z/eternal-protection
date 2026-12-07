@@ -136,12 +136,15 @@ class FunctionExpr(Expr):
     is_vararg: bool
     body: Block
     debug_name: str = "<anonymous>"
+    param_types: tuple[str | None, ...] = ()
+    return_type: str | None = None
 
 
 @dataclass(frozen=True)
 class LocalAssignStmt(Stmt):
     names: tuple[str, ...]
     values: tuple[Expr, ...]
+    var_types: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -200,6 +203,7 @@ class NumericForStmt(Stmt):
     limit_expr: Expr
     step_expr: Expr | None
     body: Block
+    var_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +211,7 @@ class GenericForStmt(Stmt):
     var_names: tuple[str, ...]
     iter_exprs: tuple[Expr, ...]
     body: Block
+    var_types: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -218,6 +223,8 @@ class FunctionDeclStmt(Stmt):
     is_vararg: bool
     body: Block
     vm_hint: str | None = None
+    param_types: tuple[str | None, ...] = ()
+    return_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -227,6 +234,8 @@ class LocalFunctionStmt(Stmt):
     is_vararg: bool
     body: Block
     vm_hint: str | None = None
+    param_types: tuple[str | None, ...] = ()
+    return_type: str | None = None
 
 
 @dataclass(frozen=True)

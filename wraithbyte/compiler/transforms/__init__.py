@@ -63,7 +63,7 @@ class ASTObfuscationPipeline:
             prog = renamer_res.renamed_program
 
         code_body = LuauASTCodegen.emit(prog, minify=self.config.minify)
-        full_code = f"-- this file was protected using WraithByte\n{code_body}\n"
+        full_code = f"{code_body}\n"
         return ASTObfuscationArtifact(
             luau_code=full_code,
             transformed_program=prog,

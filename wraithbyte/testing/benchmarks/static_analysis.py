@@ -100,9 +100,17 @@ class StaticAnalysisEvaluator:
         total_ops = len(art1.build_config.vm_a_profile.opcode_map) + len(art1.build_config.vm_b_profile.opcode_map)
         opcode_overlap = (op_matches_a + op_matches_b) / max(1, total_ops)
 
+        from wraithbyte.serialization import OpaqueRuntimeLayout
+        spec1 = OpaqueRuntimeLayout.from_seed(art1.build_config.master_seed).cipher_spec
+        spec2 = OpaqueRuntimeLayout.from_seed(art2.build_config.master_seed).cipher_spec
+
         dual_sep = (
-            art1.wb1a_blob[:4] == b"WB1A"
-            and art1.wb1b_blob[:4] == b"WB1B"
+            spec1 is not None
+            and spec2 is not None
+            and art1.wb1a_blob[:4] == spec1.magic_a
+            and art1.wb1b_blob[:4] == spec1.magic_b
+            and art1.wb1a_blob[:4] != art2.wb1a_blob[:4]
+            and art1.wb1b_blob[:4] != art2.wb1b_blob[:4]
             and art1.manifest.vm_a_function_count >= 1
             and art1.manifest.vm_b_function_count >= 1
             and len(art1.vma_prototypes) >= 1

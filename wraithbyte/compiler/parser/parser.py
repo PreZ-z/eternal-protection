@@ -247,28 +247,37 @@ class LuauParser:
         if self._current().kind == TokenKind.FUNCTION:
             self._advance()
             name_tok = self._expect(TokenKind.IDENT, "Expected function name after 'local function'")
-            params, is_vararg, body, end_span = self._parse_function_body()
+            params, param_types, is_vararg, return_type, body, end_span = self._parse_function_body()
             return LocalFunctionStmt(
                 span=self._merge_spans(start_tok.span, end_span),
                 name=name_tok.lexeme,
                 params=params,
                 is_vararg=is_vararg,
                 body=body,
+                param_types=param_types,
+                return_type=return_type,
             )
 
         names: list[str] = []
+        var_types: list[str | None] = []
         first_tok = self._expect(TokenKind.IDENT, "Expected variable name after 'local'")
         names.append(first_tok.lexeme)
         if self._current().kind == TokenKind.COLON:
             self._advance()
-            self._parse_type_annotation()
+            t_repr, _ = self._parse_type_annotation()
+            var_types.append(t_repr)
+        else:
+            var_types.append(None)
 
         while self._match(TokenKind.COMMA):
             ident_tok = self._expect(TokenKind.IDENT, "Expected variable name after ','")
             names.append(ident_tok.lexeme)
             if self._current().kind == TokenKind.COLON:
                 self._advance()
-                self._parse_type_annotation()
+                t_repr, _ = self._parse_type_annotation()
+                var_types.append(t_repr)
+            else:
+                var_types.append(None)
 
         values: list[Expr] = []
         end_span = self.tokens[max(0, self.pos - 1)].span
@@ -281,6 +290,7 @@ class LuauParser:
             span=self._merge_spans(start_tok.span, end_span),
             names=tuple(names),
             values=tuple(values),
+            var_types=tuple(var_types),
         )
 
     def _parse_function_decl_stmt(self) -> FunctionDeclStmt:
@@ -295,7 +305,7 @@ class LuauParser:
             m_tok = self._expect(TokenKind.IDENT, "Expected method name after ':'")
             method_name = m_tok.lexeme
 
-        params, is_vararg, body, end_span = self._parse_function_body()
+        params, param_types, is_vararg, return_type, body, end_span = self._parse_function_body()
         return FunctionDeclStmt(
             span=self._merge_spans(start_tok.span, end_span),
             base_name=base_tok.lexeme,
@@ -304,14 +314,19 @@ class LuauParser:
             params=params,
             is_vararg=is_vararg,
             body=body,
+            param_types=param_types,
+            return_type=return_type,
         )
 
-    def _parse_function_body(self) -> tuple[tuple[str, ...], bool, Block, SourceSpan]:
+    def _parse_function_body(
+        self,
+    ) -> tuple[tuple[str, ...], tuple[str | None, ...], bool, str | None, Block, SourceSpan]:
         if self._current().kind == TokenKind.LT:
             self._skip_generic_type_params()
 
         self._expect(TokenKind.LPAREN, "Expected '(' in function parameter list")
         params: list[str] = []
+        param_types: list[str | None] = []
         is_vararg = False
 
         if self._current().kind != TokenKind.RPAREN:
@@ -326,18 +341,22 @@ class LuauParser:
                 params.append(p_tok.lexeme)
                 if self._current().kind == TokenKind.COLON:
                     self._advance()
-                    self._parse_type_annotation()
+                    pt_repr, _ = self._parse_type_annotation()
+                    param_types.append(pt_repr)
+                else:
+                    param_types.append(None)
                 if not self._match(TokenKind.COMMA):
                     break
 
         self._expect(TokenKind.RPAREN, "Expected ')' after function parameters")
+        return_type: str | None = None
         if self._current().kind == TokenKind.COLON:
             self._advance()
-            self._parse_return_type_annotation()
+            return_type, _ = self._parse_return_type_annotation()
 
         body = self._parse_block(terminators={TokenKind.END})
         end_tok = self._expect(TokenKind.END, "Expected 'end' to close function body")
-        return tuple(params), is_vararg, body, end_tok.span
+        return tuple(params), tuple(param_types), is_vararg, return_type, body, end_tok.span
 
     def _parse_if_stmt(self) -> IfStmt:
         start_tok = self._expect(TokenKind.IF, "Expected 'if'")
@@ -398,9 +417,10 @@ class LuauParser:
     def _parse_for_stmt(self) -> Stmt:
         start_tok = self._expect(TokenKind.FOR, "Expected 'for'")
         first_ident = self._expect(TokenKind.IDENT, "Expected loop variable name after 'for'")
+        first_type: str | None = None
         if self._current().kind == TokenKind.COLON:
             self._advance()
-            self._parse_type_annotation()
+            first_type, _ = self._parse_type_annotation()
 
         if self._match(TokenKind.ASSIGN):
             start_expr = self._parse_expr()
@@ -419,15 +439,20 @@ class LuauParser:
                 limit_expr=limit_expr,
                 step_expr=step_expr,
                 body=body,
+                var_type=first_type or "number",
             )
 
         var_names = [first_ident.lexeme]
+        var_types: list[str | None] = [first_type]
         while self._match(TokenKind.COMMA):
             v_tok = self._expect(TokenKind.IDENT, "Expected loop variable name after ','")
             var_names.append(v_tok.lexeme)
             if self._current().kind == TokenKind.COLON:
                 self._advance()
-                self._parse_type_annotation()
+                vt_repr, _ = self._parse_type_annotation()
+                var_types.append(vt_repr)
+            else:
+                var_types.append(None)
 
         self._expect(TokenKind.IN, "Expected 'in' or '=' in 'for' loop")
         iter_exprs = self._parse_expr_list()
@@ -439,6 +464,7 @@ class LuauParser:
             var_names=tuple(var_names),
             iter_exprs=tuple(iter_exprs),
             body=body,
+            var_types=tuple(var_types),
         )
 
     def _parse_do_stmt(self) -> DoStmt:
@@ -665,12 +691,14 @@ class LuauParser:
             return Identifier(span=tok.span, name=tok.lexeme)
         if tok.kind == TokenKind.FUNCTION:
             f_tok = self._advance()
-            params, is_vararg, body, end_span = self._parse_function_body()
+            params, param_types, is_vararg, return_type, body, end_span = self._parse_function_body()
             return FunctionExpr(
                 span=self._merge_spans(f_tok.span, end_span),
                 params=params,
                 is_vararg=is_vararg,
                 body=body,
+                param_types=param_types,
+                return_type=return_type,
             )
         if tok.kind == TokenKind.LBRACE:
             return self._parse_table_constructor()

@@ -114,6 +114,16 @@ class WraithIRValidator:
             self._check_slot(slot, proto.num_locals, proto, "SET_CELL.slot")
             self._check_slot(src, max_slots, proto, "SET_CELL.src")
 
+        elif op == IROp.CLOSE_SCOPE:
+            (slots_tup,) = inst.args
+            for s in slots_tup:
+                self._check_slot(s, max_slots, proto, "CLOSE_SCOPE.slot")
+
+        elif op == IROp.ENV_GUARD:
+            (g_seed,) = inst.args
+            if not isinstance(g_seed, int):
+                raise IRValidationError("ENV_GUARD requires integer guard seed")
+
         elif op == IROp.GET_UPVAL:
             (u_idx,) = inst.args
             if not (0 <= u_idx < num_upvals):

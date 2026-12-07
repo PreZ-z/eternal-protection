@@ -4,7 +4,7 @@ import hmac
 import json
 
 from wraithbyte.diversification import BuildDiversificationConfig
-from wraithbyte.virtualization.assignment import ModuleAssignmentPlan, VMTarget
+from wraithbyte.virtualization.assignment import ModuleAssignmentPlan
 from wraithbyte.virtualization.vm_a.validator import VMABytecodeValidationError, VMABytecodeValidator
 from wraithbyte.virtualization.vm_b.validator import VMBBytecodeValidationError, VMBBytecodeValidator
 
@@ -27,14 +27,18 @@ class ArtifactIntegrityManifest:
     vm_a_function_count: int
     vm_b_function_count: int
     hmac_sha256_signature: str
+    metadata_sha256: str = ""
+    epoch_token: int = 0
+    feature_mask: int = 0
+    native_function_count: int = 0
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=2, sort_keys=True)
 
 
 class IntegrityManager:
-    FORMAT_VERSION = "1.0"
-    COMPILER_VERSION = "1.0.0"
+    FORMAT_VERSION = "3.0"
+    COMPILER_VERSION = "3.0.0"
 
     @classmethod
     def _canonical_routes_bytes(cls, plan: ModuleAssignmentPlan) -> bytes:
@@ -51,9 +55,10 @@ class IntegrityManager:
         wb1a_sha256: str,
         wb1b_sha256: str,
         routes_sha256: str,
+        metadata_sha256: str = "",
     ) -> str:
         left = hashlib.sha256(f"{source_sha256}:{wb1a_sha256}".encode("utf-8")).hexdigest()
-        right = hashlib.sha256(f"{wb1b_sha256}:{routes_sha256}".encode("utf-8")).hexdigest()
+        right = hashlib.sha256(f"{wb1b_sha256}:{routes_sha256}:{metadata_sha256}".encode("utf-8")).hexdigest()
         return hashlib.sha256(f"{left}:{right}".encode("utf-8")).hexdigest()
 
     @classmethod
@@ -64,6 +69,7 @@ class IntegrityManager:
         wb1b_blob: bytes,
         plan: ModuleAssignmentPlan,
         build_config: BuildDiversificationConfig,
+        metadata_bytes: bytes = b"",
     ) -> ArtifactIntegrityManifest:
         known_protos = set(plan.decisions.keys())
 
@@ -86,6 +92,17 @@ class IntegrityManager:
                 inst_imix_hi=a.inst_imix_hi,
                 str_iv_lo=a.str_iv_lo,
                 str_iv_hi=a.str_iv_hi,
+                word_slice_id=a.word_slice_id,
+                section_order_id=a.section_order_id,
+                const_tags=a.const_tags,
+                pool_secret_lo=a.pool_secret_lo,
+                pool_secret_hi=a.pool_secret_hi,
+                proto_secret_root=a.proto_secret_root,
+                decoder_guard_seed=a.decoder_guard_seed,
+                cipher_spec=layout.cipher_spec,
+                cfg_ratchet_rot=a.cfg_ratchet_rot,
+                cfg_ratchet_add=a.cfg_ratchet_add,
+                pad_rot_hi=a.pad_rot_hi,
             )
         except VMABytecodeValidationError as exc:
             raise ArtifactIntegrityError(f"VM-A structural validation failed: {exc}") from exc
@@ -104,21 +121,50 @@ class IntegrityManager:
                 stream_add=bp.stream_add,
                 str_iv_lo=bp.str_iv_lo,
                 str_iv_hi=bp.str_iv_hi,
+                varint_radix_bits=bp.varint_radix_bits,
+                section_order_id=bp.section_order_id,
+                const_tags=bp.const_tags,
+                pool_secret_lo=bp.pool_secret_lo,
+                pool_secret_hi=bp.pool_secret_hi,
+                proto_secret_root=bp.proto_secret_root,
+                decoder_guard_seed=bp.decoder_guard_seed,
+                cipher_spec=layout.cipher_spec,
+                autokey_rot=bp.autokey_rot,
+                autokey_add=bp.autokey_add,
             )
         except VMBBytecodeValidationError as exc:
             raise ArtifactIntegrityError(f"VM-B structural validation failed: {exc}") from exc
 
         expected_a = len(plan.vm_a_func_ids())
         expected_b = len(plan.vm_b_func_ids())
+        expected_native = len(plan.native_func_ids())
         if vma_count != expected_a or vmb_count != expected_b:
             raise ArtifactIntegrityError(
                 f"Cross-VM prototype count mismatch (VM-A: {vma_count}!={expected_a}, VM-B: {vmb_count}!={expected_b})"
             )
 
+        if metadata_bytes:
+            eff_meta = metadata_bytes
+        else:
+            import uuid
+            from wraithbyte.security.crypto import BuildMetadataBlock, WraithCipherSpec
+            cspec = layout.cipher_spec or WraithCipherSpec.from_seed(build_config.master_seed)
+            eff_meta = BuildMetadataBlock.create(
+                spec=cspec,
+                build_uuid_bytes=uuid.UUID(build_config.build_id).bytes,
+                epoch_token=build_config.epoch_token,
+                feature_mask=build_config.feature_mask,
+                vma_count=vma_count,
+                vmb_count=vmb_count,
+                layout_id_a=build_config.vm_a_profile.layout_permutation_id,
+                header_order_b=layout.header_order_b,
+            ).raw_bytes
+
         wb1a_sha = hashlib.sha256(wb1a_blob).hexdigest()
         wb1b_sha = hashlib.sha256(wb1b_blob).hexdigest()
         routes_sha = hashlib.sha256(cls._canonical_routes_bytes(plan)).hexdigest()
-        merkle_root = cls._compute_merkle_root(source_sha256, wb1a_sha, wb1b_sha, routes_sha)
+        meta_sha = hashlib.sha256(eff_meta).hexdigest()
+        merkle_root = cls._compute_merkle_root(source_sha256, wb1a_sha, wb1b_sha, routes_sha, meta_sha)
 
         signing_payload = json.dumps(
             {
@@ -130,9 +176,13 @@ class IntegrityManager:
                 "wb1a_sha256": wb1a_sha,
                 "wb1b_sha256": wb1b_sha,
                 "bridge_routes_sha256": routes_sha,
+                "metadata_sha256": meta_sha,
+                "epoch_token": build_config.epoch_token,
+                "feature_mask": build_config.feature_mask,
                 "merkle_root_sha256": merkle_root,
                 "vm_a_function_count": vma_count,
                 "vm_b_function_count": vmb_count,
+                "native_function_count": expected_native,
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -153,6 +203,10 @@ class IntegrityManager:
             vm_a_function_count=vma_count,
             vm_b_function_count=vmb_count,
             hmac_sha256_signature=signature,
+            metadata_sha256=meta_sha,
+            epoch_token=build_config.epoch_token,
+            feature_mask=build_config.feature_mask,
+            native_function_count=expected_native,
         )
 
     @classmethod
@@ -163,6 +217,7 @@ class IntegrityManager:
         wb1b_blob: bytes,
         plan: ModuleAssignmentPlan,
         build_config: BuildDiversificationConfig,
+        metadata_bytes: bytes = b"",
     ) -> bool:
         recomputed = cls.create_and_verify_manifest(
             source_sha256=manifest.source_sha256,
@@ -170,6 +225,7 @@ class IntegrityManager:
             wb1b_blob=wb1b_blob,
             plan=plan,
             build_config=build_config,
+            metadata_bytes=metadata_bytes,
         )
         if not hmac.compare_digest(manifest.hmac_sha256_signature, recomputed.hmac_sha256_signature):
             raise ArtifactIntegrityError("Cryptographic HMAC-SHA256 artifact signature verification failed")

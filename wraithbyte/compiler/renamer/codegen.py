@@ -37,15 +37,29 @@ from wraithbyte.compiler.ast import (
     VarargExpr,
     WhileStmt,
 )
+from wraithbyte.diversification import WraithDRBG
 
 
 class LuauASTCodegen:
-    def __init__(self, minify: bool = False) -> None:
+    def __init__(
+        self,
+        minify: bool = False,
+        obfuscate_numerals: bool = False,
+        seed: bytes = b"",
+    ) -> None:
         self.minify = minify
+        self.obfuscate_numerals = obfuscate_numerals
+        self._num_drbg = WraithDRBG(seed or b"WRAITH_CODEGEN_NUM", "LUAU_NUMERAL_OBF") if obfuscate_numerals else None
 
     @classmethod
-    def emit(cls, program: Program, minify: bool = False) -> str:
-        gen = cls(minify=minify)
+    def emit(
+        cls,
+        program: Program,
+        minify: bool = False,
+        obfuscate_numerals: bool = False,
+        seed: bytes = b"",
+    ) -> str:
+        gen = cls(minify=minify, obfuscate_numerals=obfuscate_numerals, seed=seed)
         return gen._emit_block(program.body, depth=0)
 
     def _ind(self, depth: int) -> str:
@@ -73,9 +87,9 @@ class LuauASTCodegen:
                 sep = "," if self.minify else ", "
                 rhs = sep.join(self._emit_expr(v) for v in stmt.values)
                 if self.minify:
-                    return f"local {lhs}={rhs}"
-                return f"{pad}local {lhs} = {rhs}"
-            return f"{pad}local {lhs}"
+                    return f"local {lhs}={rhs};"
+                return f"{pad}local {lhs} = {rhs};"
+            return f"{pad}local {lhs};"
 
         if isinstance(stmt, LocalFunctionStmt):
             params = list(stmt.params)
@@ -108,18 +122,18 @@ class LuauASTCodegen:
             lhs = ", ".join(self._emit_expr(t) for t in stmt.targets)
             rhs = ", ".join(self._emit_expr(v) for v in stmt.values)
             if self.minify:
-                return f"{lhs}={rhs}"
-            return f"{pad}{lhs} = {rhs}"
+                return f"{lhs}={rhs};"
+            return f"{pad}{lhs} = {rhs};"
 
         if isinstance(stmt, CompoundAssignStmt):
             if self.minify:
-                return f"{self._emit_expr(stmt.target)}{stmt.op}={self._emit_expr(stmt.value)}"
-            return f"{pad}{self._emit_expr(stmt.target)} {stmt.op}= {self._emit_expr(stmt.value)}"
+                return f"{self._emit_expr(stmt.target)}{stmt.op}={self._emit_expr(stmt.value)};"
+            return f"{pad}{self._emit_expr(stmt.target)} {stmt.op}= {self._emit_expr(stmt.value)};"
 
         if isinstance(stmt, CallStmt):
             if self.minify:
-                return f";{self._emit_expr(stmt.call)}"
-            return f"{pad}{self._emit_expr(stmt.call)}"
+                return f"{self._emit_expr(stmt.call)};"
+            return f"{pad}{self._emit_expr(stmt.call)};"
 
         if isinstance(stmt, DoStmt):
             body_str = self._emit_block(stmt.body, depth + 1)
@@ -204,6 +218,8 @@ class LuauASTCodegen:
         if isinstance(expr, BoolLiteral):
             return "true" if expr.value else "false"
         if isinstance(expr, NumberLiteral):
+            if self._num_drbg is not None:
+                return self._format_luau_numeral(expr)
             return expr.raw
         if isinstance(expr, StringLiteral):
             if "\n" not in expr.value and "]==]" not in expr.value and len(expr.value) > 64:
@@ -289,6 +305,27 @@ class LuauASTCodegen:
             return s
         return f"({s})"
 
+    def _format_luau_numeral(self, expr: NumberLiteral) -> str:
+        raw = expr.raw
+        if not raw.isdigit() or self._num_drbg is None:
+            return raw
+        ival = int(raw)
+        if ival < 0 or ival > 0xFFFFFFFF:
+            return raw
+        mode = self._num_drbg.rand_range(0, 4)
+        if mode == 0:
+            if ival <= 255:
+                return f"0B{ival:b}_"
+            return f"0X{ival:X}_"
+        if mode == 1:
+            return f"0X{ival:X}__"
+        if mode == 2:
+            hx = f"{ival:x}"
+            if len(hx) >= 2:
+                return f"0x{hx[:1]}_{hx[1:]}_"
+            return f"0x{hx}_"
+        return raw
+
     @staticmethod
     def _escape_luau_string(val: str) -> str:
         out = ['"']
@@ -304,6 +341,8 @@ class LuauASTCodegen:
                 out.append("\\r")
             elif ch == "\t":
                 out.append("\\t")
+            elif ch == "-" and out[-1] == "-":
+                out.append("\\x2D")
             elif 32 <= code <= 126:
                 out.append(ch)
             else:

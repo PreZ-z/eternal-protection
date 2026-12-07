@@ -12,6 +12,17 @@ class IRConstantKind(str, Enum):
     STRING = "STRING"
 
 
+class IRValueType(str, Enum):
+    UNKNOWN = "UNKNOWN"
+    NIL = "NIL"
+    BOOL = "BOOL"
+    NUMBER = "NUMBER"
+    STRING = "STRING"
+    TABLE = "TABLE"
+    CLOSURE = "CLOSURE"
+    DYNAMIC = "DYNAMIC"
+
+
 @dataclass(frozen=True)
 class IRConstant:
     kind: IRConstantKind
@@ -26,12 +37,23 @@ class IRUpvalueDesc:
     parent_slot: int
 
 
+@dataclass(frozen=True)
+class IRScopeDesc:
+    scope_id: int
+    parent_scope_id: int | None
+    depth: int
+    local_slots: tuple[int, ...]
+    captured_slots: tuple[int, ...]
+
+
 class IROp(str, Enum):
     LOAD_CONST = "LOAD_CONST"
     MOVE = "MOVE"
     BOX_CELL = "BOX_CELL"
     GET_CELL = "GET_CELL"
     SET_CELL = "SET_CELL"
+    CLOSE_SCOPE = "CLOSE_SCOPE"
+    ENV_GUARD = "ENV_GUARD"
     GET_UPVAL = "GET_UPVAL"
     SET_UPVAL = "SET_UPVAL"
     GET_GLOBAL = "GET_GLOBAL"
@@ -61,6 +83,7 @@ class IRInstruction:
     dst: int | None
     args: tuple[Any, ...]
     span: SourceSpan
+    type_hint: str = "ANY"
 
 
 @dataclass
@@ -70,6 +93,7 @@ class IRBasicBlock:
     instructions: list[IRInstruction] = field(default_factory=list)
     predecessors: list[int] = field(default_factory=list)
     successors: list[int] = field(default_factory=list)
+    scope_id: int = 0
 
     @property
     def is_terminated(self) -> bool:
@@ -90,15 +114,24 @@ class IRFunctionProto:
     child_protos: list[int]
     blocks: list[IRBasicBlock]
     span: SourceSpan
+    scopes: tuple[IRScopeDesc, ...] = ()
+    slot_types: dict[int, str] = field(default_factory=dict)
+    return_type: str | None = None
+    vm_hint: str | None = None
+    is_guardian: bool = False
 
     @property
     def total_slots(self) -> int:
         return self.num_locals + self.num_temps
 
     def add_constant(self, kind: IRConstantKind, value: Any = None) -> int:
+        import math
         cand = IRConstant(kind=kind, value=value)
         for idx, existing in enumerate(self.constants):
             if existing.kind == cand.kind and existing.value == cand.value and type(existing.value) is type(cand.value):
+                if kind == IRConstantKind.NUMBER and existing.value == 0.0:
+                    if math.copysign(1.0, float(existing.value)) != math.copysign(1.0, float(cand.value)):
+                        continue
                 return idx
         idx = len(self.constants)
         self.constants.append(cand)
