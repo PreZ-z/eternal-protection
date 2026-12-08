@@ -1259,6 +1259,23 @@ end
         cap_a2 = encode_proto_capability(GUARDIAN_PROTO_A2, cspec.cap_k0, cspec.cap_k1)
         cap_b3 = encode_proto_capability(GUARDIAN_PROTO_B3, cspec.cap_k0, cspec.cap_k1)
 
+        if has_vma:
+            vma_lookup_block = (
+                f"local proto_a = vma_get_proto(cap_id)\n"
+                f"    if proto_a then\n"
+                f"        local eff_lo, eff_hi = _wb_eff_pk(proto_a[{pa[11]}], proto_a[{pa[12]}], proto_a[{pa[16]}])\n"
+                f"        local bound = _wb_bind_upvals(proto_a[{pa_upv}], eff_lo, eff_hi, parent_slots, parent_cells, parent_upvals, slot_bias)\n"
+                f"        return function(...)\n"
+                f"            return vma_execute(proto_a, bound, H_ENV, Bridge, ...)\n"
+                f"        end\n"
+                f"    end\n"
+                f"    "
+            )
+            vma_decode_call = "vma_decode_blob(WB1A_B85)"
+        else:
+            vma_lookup_block = ""
+            vma_decode_call = ""
+
         guardian_boot = ""
         if expect_guardians:
             if has_vma:
@@ -1427,15 +1444,7 @@ local function _wb_bind_upvals(udescs, eff_lo, eff_hi, parent_slots, parent_cell
 end
 
 Bridge[3] = function(cap_id, parent_slots, parent_cells, parent_upvals, slot_bias)
-    {"" if not has_vma else f"""local proto_a = vma_get_proto(cap_id)
-    if proto_a then
-        local eff_lo, eff_hi = _wb_eff_pk(proto_a[{pa[11]}], proto_a[{pa[12]}], proto_a[{pa[16]}])
-        local bound = _wb_bind_upvals(proto_a[{pa_upv}], eff_lo, eff_hi, parent_slots, parent_cells, parent_upvals, slot_bias)
-        return function(...)
-            return vma_execute(proto_a, bound, H_ENV, Bridge, ...)
-        end
-    end"""}
-    local proto_b = vmb_get_proto(cap_id)
+    {vma_lookup_block}local proto_b = vmb_get_proto(cap_id)
     if proto_b then
         local eff_lo, eff_hi = _wb_eff_pk(proto_b[{pb[11]}], proto_b[{pb[12]}], proto_b[{pb[16]}])
         local bound = _wb_bind_upvals(proto_b[{pb_upv}], eff_lo, eff_hi, parent_slots, parent_cells, parent_upvals, slot_bias)
@@ -1456,7 +1465,7 @@ Bridge[3] = function(cap_id, parent_slots, parent_cells, parent_upvals, slot_bia
 end
 _wb_freeze_tbl(Bridge)
 
-{"vma_decode_blob(WB1A_B85)" if has_vma else ""}
+{vma_decode_call}
 vmb_decode_blob(WB1B_B85)
 {guardian_boot}
 {entry_seq}

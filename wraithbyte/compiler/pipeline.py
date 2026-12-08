@@ -74,7 +74,7 @@ class WraithCompilationArtifact:
 class WraithByteCompiler:
     def __init__(
         self,
-        policy: AssignmentPolicy = AssignmentPolicy.HEURISTIC_DUAL,
+        policy: AssignmentPolicy = AssignmentPolicy.VM_B_ONLY,
         deterministic: bool = False,
         seed: int | str | bytes | None = None,
         explicit_overrides: dict[str | int, VMTarget | str] | None = None,
@@ -126,7 +126,7 @@ class WraithByteCompiler:
         source_renamer_res: RenamerResult | None = None
 
         if self.enable_ast_dead_code:
-            raw_program = ContextualDeadCodeWeaver(seed=build_config.master_seed + b"_PRE_DCODE", decoy_functions=3).transform_program(raw_program)
+            raw_program = ContextualDeadCodeWeaver(seed=build_config.master_seed + b"_PRE_DCODE", decoy_functions=1).transform_program(raw_program)
         if self.enable_ast_cff:
             raw_program = AffineControlFlowFlattener(seed=build_config.master_seed + b"_PRE_CFF").transform_program(raw_program)
         if self.enable_ast_predicates:
