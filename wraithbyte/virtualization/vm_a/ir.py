@@ -468,8 +468,15 @@ class WraithRegIRBuilder:
                 and proto.constants[int(k_idx)].kind == IRConstantKind.NUMBER
             ):
                 phys_k = cpool_plan.logical_to_physical[int(k_idx)]
-                if rhs == t1 and lhs != t1 and op_name in ("ADD", "SUB", "MUL") and self._slot_is_number(lhs, proto):
-                    sop = VMAOp.A_ADDK if op_name == "ADD" else (VMAOp.A_SUBK if op_name == "SUB" else VMAOp.A_MULK)
+                if rhs == t1 and lhs != t1 and op_name in ("ADD", "SUB", "MUL", "DIV") and self._slot_is_number(lhs, proto):
+                    if op_name == "ADD":
+                        sop = VMAOp.A_ADDK
+                    elif op_name == "SUB":
+                        sop = VMAOp.A_SUBK
+                    elif op_name == "MUL":
+                        sop = VMAOp.A_MULK
+                    else:
+                        sop = VMAOp.A_DIVK
                     out.append((sop, self._r(reg_plan, dst2), self._r(reg_plan, lhs), phys_k, None))
                     return True
                 if lhs == t1 and rhs != t1 and op_name in ("ADD", "MUL") and self._slot_is_number(rhs, proto):
@@ -485,7 +492,7 @@ class WraithRegIRBuilder:
                 t1 is not None
                 and cond == t1
                 and t1 not in live_after
-                and op_name in ("EQ", "LT", "GT")
+                and op_name in ("EQ", "LT", "GT", "LE", "NE")
             ):
                 rl = self._r(reg_plan, int(lhs))
                 rr = self._r(reg_plan, int(rhs))
@@ -503,6 +510,16 @@ class WraithRegIRBuilder:
                     if op_name == "GT":
                         packed_a = (rr & 0xFF) | ((rl & 0xFF) << 8)
                         out.append((VMAOp.A_LTJMP, packed_a, 0, 0, int(t_blk)))
+                        out.append((VMAOp.A_JMP, 0, 0, 0, int(f_blk)))
+                        return True
+                    if op_name == "LE":
+                        packed_a = (rl & 0xFF) | ((rr & 0xFF) << 8)
+                        out.append((VMAOp.A_LEJMP, packed_a, 0, 0, int(t_blk)))
+                        out.append((VMAOp.A_JMP, 0, 0, 0, int(f_blk)))
+                        return True
+                    if op_name == "NE":
+                        packed_a = (rl & 0xFF) | ((rr & 0xFF) << 8)
+                        out.append((VMAOp.A_NEJMP, packed_a, 0, 0, int(t_blk)))
                         out.append((VMAOp.A_JMP, 0, 0, 0, int(f_blk)))
                         return True
 

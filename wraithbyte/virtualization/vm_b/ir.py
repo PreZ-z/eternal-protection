@@ -511,6 +511,8 @@ class WraithStackIRBuilder:
                 VMBOp.B_JMPF,
                 VMBOp.B_EQ_JMPT,
                 VMBOp.B_LT_JMPT,
+                VMBOp.B_NE_JMPT,
+                VMBOp.B_LE_JMPT,
             ):
                 if loc in live_out_locals:
                     return False
@@ -543,6 +545,10 @@ class WraithStackIRBuilder:
                     continue
                 if op1 in (VMBOp.B_MUL, VMBOp.B_MUL_NUM) and op2 == VMBOp.B_STOREL:
                     pass1.append((VMBOp.B_MUL_STOREL, (ops2[0],), None))
+                    i += 2
+                    continue
+                if op1 == VMBOp.B_DIV and op2 == VMBOp.B_STOREL:
+                    pass1.append((VMBOp.B_DIV_STOREL, (ops2[0],), None))
                     i += 2
                     continue
                 if op1 == VMBOp.B_STOREL and op2 == VMBOp.B_LOADL and ops1[0] == ops2[0]:
@@ -583,6 +589,14 @@ class WraithStackIRBuilder:
                     pass2.append((VMBOp.B_LT_JMPT, (), t_jmp))
                     j += 2
                     continue
+                if op1 == VMBOp.B_NE:
+                    pass2.append((VMBOp.B_NE_JMPT, (), t_jmp))
+                    j += 2
+                    continue
+                if op1 in (VMBOp.B_LE, VMBOp.B_LE_NUM):
+                    pass2.append((VMBOp.B_LE_JMPT, (), t_jmp))
+                    j += 2
+                    continue
             if (
                 j + 3 < m
                 and t1 is None
@@ -599,6 +613,14 @@ class WraithStackIRBuilder:
                     continue
                 if op1 in (VMBOp.B_LT, VMBOp.B_LT_NUM):
                     pass2.append((VMBOp.B_LT_JMPT, (), t_jmp))
+                    j += 4
+                    continue
+                if op1 == VMBOp.B_NE:
+                    pass2.append((VMBOp.B_NE_JMPT, (), t_jmp))
+                    j += 4
+                    continue
+                if op1 in (VMBOp.B_LE, VMBOp.B_LE_NUM):
+                    pass2.append((VMBOp.B_LE_JMPT, (), t_jmp))
                     j += 4
                     continue
             pass2.append(pass1[j])
@@ -644,6 +666,10 @@ class WraithStackIRBuilder:
                     continue
                 if op2 in (VMBOp.B_SUB, VMBOp.B_SUB_NUM):
                     pass3.append((VMBOp.B_LOAD2_SUB, ops1, None))
+                    k += 2
+                    continue
+                if op2 in (VMBOp.B_MUL, VMBOp.B_MUL_NUM):
+                    pass3.append((VMBOp.B_LOAD2_MUL, ops1, None))
                     k += 2
                     continue
             if (
@@ -694,6 +720,7 @@ class WraithStackIRBuilder:
                     VMBOp.B_CLOSURE,
                     VMBOp.B_LOAD2_ADD,
                     VMBOp.B_LOAD2_SUB,
+                    VMBOp.B_LOAD2_MUL,
                 ):
                     sp += 1
                 elif op == VMBOp.B_LOAD2:
@@ -735,8 +762,11 @@ class WraithStackIRBuilder:
                     VMBOp.B_ADD_STOREL,
                     VMBOp.B_SUB_STOREL,
                     VMBOp.B_MUL_STOREL,
+                    VMBOp.B_DIV_STOREL,
                     VMBOp.B_EQ_JMPT,
                     VMBOp.B_LT_JMPT,
+                    VMBOp.B_NE_JMPT,
+                    VMBOp.B_LE_JMPT,
                 ):
                     sp -= 2
                 elif op == VMBOp.B_SETTBL:

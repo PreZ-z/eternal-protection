@@ -1301,4 +1301,32 @@ end
                 f"{i}S[sp], S[sp - 1] = nil, nil; st[2] = sp - 2\n"
                 f"{i}if a < b then vmb_jump_edge(st, eid) end"
             )
+        if mnem == VMBOp.B_NE_JMPT:
+            return (
+                f"{i}local eid = vmb_next_varint(st)\n"
+                f"{i}local S, sp = st[1], st[2]\n"
+                f"{i}local b, a = S[sp], S[sp - 1]\n"
+                f"{i}S[sp], S[sp - 1] = nil, nil; st[2] = sp - 2\n"
+                f"{i}if a ~= b then vmb_jump_edge(st, eid) end"
+            )
+        if mnem == VMBOp.B_LE_JMPT:
+            return (
+                f"{i}local eid = vmb_next_varint(st)\n"
+                f"{i}local S, sp = st[1], st[2]\n"
+                f"{i}local b, a = S[sp], S[sp - 1]\n"
+                f"{i}S[sp], S[sp - 1] = nil, nil; st[2] = sp - 2\n"
+                f"{i}if a <= b then vmb_jump_edge(st, eid) end"
+            )
+        if mnem == VMBOp.B_DIV_STOREL:
+            return cls._wrap_loki_b(
+                "local u1 = vmb_next_varint(st); local S, sp = st[1], st[2]; local b, a = S[sp], S[sp - 1]; S[sp], S[sp - 1] = nil, nil; st[2] = sp - 2; st[3][st[20] + u1] = a / b",
+                drbg,
+                i,
+            )
+        if mnem == VMBOp.B_LOAD2_MUL:
+            return cls._wrap_loki_b(
+                "local u1 = vmb_next_varint(st); local u2 = vmb_next_varint(st); local lb, L, sp = st[20], st[3], st[2] + 1; st[2] = sp; st[1][sp] = L[lb + u1] * L[lb + u2]",
+                drbg,
+                i,
+            )
         raise ValueError(f"Unhandled VMBOp {mnem}")

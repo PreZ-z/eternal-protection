@@ -88,6 +88,10 @@ class VMBOp(str, Enum):
     B_LOAD2_SUB = "B_LOAD2_SUB"
     B_EQ_JMPT = "B_EQ_JMPT"
     B_LT_JMPT = "B_LT_JMPT"
+    B_NE_JMPT = "B_NE_JMPT"
+    B_LE_JMPT = "B_LE_JMPT"
+    B_DIV_STOREL = "B_DIV_STOREL"
+    B_LOAD2_MUL = "B_LOAD2_MUL"
     B_ENVGUARD = "B_ENVGUARD"
 
 
@@ -102,6 +106,7 @@ VMB_MERGED_GROUPS: tuple[tuple[VMBOp, VMBOp, VMBOp, VMBOp], ...] = (
     (VMBOp.B_LT_NUM, VMBOp.B_LE_NUM, VMBOp.B_EQ_PRIM, VMBOp.B_LEN),
     (VMBOp.B_PUSHNIL, VMBOp.B_PUSHTRUE, VMBOp.B_PUSHFALSE, VMBOp.B_DUP),
     (VMBOp.B_PUSHK, VMBOp.B_LOADL, VMBOp.B_STOREL, VMBOp.B_SWAP),
+    (VMBOp.B_NE_JMPT, VMBOp.B_LE_JMPT, VMBOp.B_DIV_STOREL, VMBOp.B_LOAD2_MUL),
 )
 
 
@@ -244,6 +249,10 @@ VMB_OPERAND_ARITY: dict[VMBOp, int] = {
     VMBOp.B_LOAD2_SUB: 2,
     VMBOp.B_EQ_JMPT: 1,
     VMBOp.B_LT_JMPT: 1,
+    VMBOp.B_NE_JMPT: 1,
+    VMBOp.B_LE_JMPT: 1,
+    VMBOp.B_DIV_STOREL: 1,
+    VMBOp.B_LOAD2_MUL: 2,
     VMBOp.B_ENVGUARD: 2,
 }
 
@@ -716,6 +725,8 @@ class WB1BSerializer:
                         VMBOp.B_JMPF,
                         VMBOp.B_EQ_JMPT,
                         VMBOp.B_LT_JMPT,
+                        VMBOp.B_NE_JMPT,
+                        VMBOp.B_LE_JMPT,
                     ):
                         edge_outgoing_skey[ops[0]] = cur_skey
 

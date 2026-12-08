@@ -1108,4 +1108,22 @@ end
                 f"{cls._jump_transfer_luau(ind + '    ')}\n"
                 f"{ind}end"
             )
+        if mnem == VMAOp.A_LEJMP:
+            return (
+                f"{ind}local rl = r_bias + _wb_band(ia, 255)\n"
+                f"{ind}local rr = r_bias + _wb_rshift(ia, 8)\n"
+                f"{ind}if R[rl] <= R[rr] then\n"
+                f"{cls._jump_transfer_luau(ind + '    ')}\n"
+                f"{ind}end"
+            )
+        if mnem == VMAOp.A_NEJMP:
+            return (
+                f"{ind}local rl = r_bias + _wb_band(ia, 255)\n"
+                f"{ind}local rr = r_bias + _wb_rshift(ia, 8)\n"
+                f"{ind}if R[rl] ~= R[rr] then\n"
+                f"{cls._jump_transfer_luau(ind + '    ')}\n"
+                f"{ind}end"
+            )
+        if mnem == VMAOp.A_DIVK:
+            return cls._wrap_loki("R[ra] = R[rb] / vma_resolve_const(proto, ic, eff_lo, eff_hi)", drbg, ind)
         raise ValueError(f"Unhandled VMAOp {mnem}")

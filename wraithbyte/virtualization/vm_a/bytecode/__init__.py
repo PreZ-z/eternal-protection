@@ -82,6 +82,9 @@ class VMAOp(str, Enum):
     A_MULK = "A_MULK"
     A_EQJMP = "A_EQJMP"
     A_LTJMP = "A_LTJMP"
+    A_LEJMP = "A_LEJMP"
+    A_NEJMP = "A_NEJMP"
+    A_DIVK = "A_DIVK"
     A_ENVGUARD = "A_ENVGUARD"
 
 
@@ -96,6 +99,7 @@ VMA_MERGED_GROUPS: tuple[tuple[VMAOp, VMAOp, VMAOp, VMAOp], ...] = (
     (VMAOp.A_LT_NUM, VMAOp.A_LE_NUM, VMAOp.A_EQ_PRIM, VMAOp.A_CONCAT_STR),
     (VMAOp.A_MOVE, VMAOp.A_LOADK, VMAOp.A_GETTBL, VMAOp.A_SETTBL),
     (VMAOp.A_FMA, VMAOp.A_FMS, VMAOp.A_ADDK, VMAOp.A_SUBK),
+    (VMAOp.A_MULK, VMAOp.A_DIVK, VMAOp.A_LEJMP, VMAOp.A_NEJMP),
 )
 
 
@@ -658,6 +662,8 @@ class WB1ASerializer:
                     VMAOp.A_JMPFALSE,
                     VMAOp.A_EQJMP,
                     VMAOp.A_LTJMP,
+                    VMAOp.A_LEJMP,
+                    VMAOp.A_NEJMP,
                 ):
                     edge_targets[inst.c] = inst.b
                     edge_next_eks[inst.c] = next_ek_here
