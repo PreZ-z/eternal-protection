@@ -34,6 +34,7 @@ from wraithbyte.compiler.parser import LuauParser
 from wraithbyte.compiler.transforms.ast_rewriter import (
     SYNTH_SPAN,
     bin_op,
+    bit32_call,
     ident,
     map_expr_children,
     map_stmt_children,
@@ -41,6 +42,7 @@ from wraithbyte.compiler.transforms.ast_rewriter import (
     un_op,
 )
 from wraithbyte.diversification import WraithDRBG
+from wraithbyte.security.crypto import rotr32
 
 
 def _paren(expr: Expr) -> Expr:
@@ -207,7 +209,7 @@ class PolymorphicMBARewriter:
             rewritten = self._visit_stmt(stmt)
             out.append(rewritten)
             is_term = isinstance(rewritten, (ReturnStmt, BreakStmt, ContinueStmt))
-            if not is_term and (idx % 2 == 0):
+            if not is_term and (idx % 3 == 0):
                 out.append(self._make_ratchet_stmt())
         return Block(span=block.span, statements=tuple(out))
 
@@ -255,7 +257,7 @@ class PolymorphicMBARewriter:
         v2 = self._cells[i2 - 1]
         e1 = self._cell_expr(i1)
         e2 = self._cell_expr(i2)
-        mode = self.drbg.rand_range(0, 5)
+        mode = self.drbg.rand_range(0, 8)
 
         if mode == 0:
             p_mod = (997, 1493, 2039, 3079)[self.drbg.rand_range(0, 4)]
@@ -287,10 +289,29 @@ class PolymorphicMBARewriter:
             core = bin_op("%", _paren(bin_op("+", bin_op("*", e1, e1), e2)), num_lit(p_mod))
             return _paren(bin_op("+", core, num_lit(k)) if k >= 0 else bin_op("-", core, num_lit(-k)))
 
-        m1 = self.drbg.rand_range(2, 13)
-        k = c - (v1 + v2) * m1
-        core = bin_op("*", _paren(bin_op("+", e1, e2)), num_lit(m1))
-        return _paren(bin_op("+", core, num_lit(k)) if k >= 0 else bin_op("-", core, num_lit(-k)))
+        if mode == 4:
+            m1 = self.drbg.rand_range(2, 13)
+            k = c - (v1 + v2) * m1
+            core = bin_op("*", _paren(bin_op("+", e1, e2)), num_lit(m1))
+            return _paren(bin_op("+", core, num_lit(k)) if k >= 0 else bin_op("-", core, num_lit(-k)))
+
+        if mode == 5:
+            m1 = self.drbg.rand_range(3, 15)
+            dyn = (int(v1) * m1 ^ int(v2)) & 0xFFFFFFFF
+            xk = (c ^ dyn) & 0xFFFFFFFF
+            return bit32_call("bxor", bin_op("*", e1, num_lit(m1)), e2, num_lit(xk))
+
+        if mode == 6:
+            r = self.drbg.rand_range(3, 13)
+            dyn = ((int(v1) >> r) ^ int(v2)) & 0xFFFFFFFF
+            xk = (c ^ dyn) & 0xFFFFFFFF
+            return bit32_call("bxor", bit32_call("rshift", e1, num_lit(r)), e2, num_lit(xk))
+
+        rot = self.drbg.rand_range(3, 29)
+        m1 = self.drbg.rand_range(3, 15)
+        dyn = (rotr32(int(v1) * m1 & 0xFFFFFFFF, rot) ^ int(v2)) & 0xFFFFFFFF
+        xk = (c ^ dyn) & 0xFFFFFFFF
+        return bit32_call("bxor", bit32_call("rrotate", bin_op("*", e1, num_lit(m1)), num_lit(rot)), e2, num_lit(xk))
 
     def _visit_expr(self, expr: Expr) -> Expr:
         if isinstance(expr, FunctionExpr):

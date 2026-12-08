@@ -14,6 +14,7 @@ from wraithbyte.compiler.ast import (
     FunctionDeclStmt,
     FunctionExpr,
     GenericForStmt,
+    IfElseExpr,
     IfStmt,
     IndexExpr,
     LocalAssignStmt,
@@ -230,7 +231,7 @@ class NumberTheoreticOpaquePredicates:
         return IndexExpr(span=SYNTH_SPAN, table=ident(self._v_ost), key=num_lit(slot))
 
     def _make_predicate(self, always_true: bool) -> Expr:
-        kind = self.drbg.rand_range(0, 5)
+        kind = self.drbg.rand_range(0, 7)
         x_expr = self._live_int_seed_expr()
         k = self.drbg.rand_range(7, 199)
         shifted = _paren(bin_op("+", x_expr, num_lit(k)))
@@ -262,57 +263,68 @@ class NumberTheoreticOpaquePredicates:
             non_res = (3, 5, 6)[self.drbg.rand_range(0, 3)]
             return bin_op("~=" if always_true else "==", sq_mod7, num_lit(non_res))
 
-        consec = _paren(bin_op("+", _paren(bin_op("*", shifted, shifted)), shifted))
-        mod2 = bin_op("%", consec, num_lit(2))
+        if kind == 4:
+            consec = _paren(bin_op("+", _paren(bin_op("*", shifted, shifted)), shifted))
+            mod2 = bin_op("%", consec, num_lit(2))
+            if always_true:
+                return bin_op("~=", mod2, num_lit(1)) if invert_op else bin_op("==", mod2, num_lit(0))
+            return bin_op("==", mod2, num_lit(1))
+
+        if kind == 5:
+            sq_mod4 = bin_op("%", _paren(bin_op("*", shifted, shifted)), num_lit(4))
+            if always_true:
+                return bin_op("~=", sq_mod4, num_lit(3 if invert_op else 2))
+            return bin_op("==", sq_mod4, num_lit(3 if invert_op else 2))
+
+        prod_mod4 = bin_op(
+            "%",
+            _paren(bin_op("+", _paren(bin_op("*", shifted, shifted)), shifted)),
+            num_lit(4),
+        )
         if always_true:
-            return bin_op("~=", mod2, num_lit(1)) if invert_op else bin_op("==", mod2, num_lit(0))
-        return bin_op("==", mod2, num_lit(1))
+            return bin_op("~=", prod_mod4, num_lit(1 if invert_op else 3))
+        return bin_op("==", prod_mod4, num_lit(1 if invert_op else 3))
 
     def _dead_block(self, live_vars: list[str]) -> Block:
         uid = self._next_id()
         dv = f"_wb_opd_{uid}"
-        stmts: list[Stmt] = [
-            LocalAssignStmt(
-                span=SYNTH_SPAN,
-                names=(dv,),
-                values=(num_lit(self.drbg.rand_range(17, 9999)),),
-            )
-        ]
+        k1 = self.drbg.rand_range(17, 9999)
+        k2 = self.drbg.rand_range(3, 251)
         if live_vars:
             pick = live_vars[self.drbg.rand_range(0, len(live_vars))]
-            stmts.append(
-                IfStmt(
-                    span=SYNTH_SPAN,
-                    condition=bin_op(
-                        "==",
-                        CallExpr(span=SYNTH_SPAN, callee=ident("type"), args=(ident(pick),)),
-                        ident(self._v_tnum),
-                    ),
-                    then_block=Block(
-                        span=SYNTH_SPAN,
-                        statements=(
-                            CompoundAssignStmt(
-                                span=SYNTH_SPAN,
-                                op="+",
-                                target=ident(dv),
-                                value=bin_op("%", _paren(bin_op("+", bin_op("*", ident(pick), num_lit(33)), num_lit(17))), num_lit(65521)),
+            init_val = bin_op(
+                "%",
+                _paren(bin_op(
+                    "+",
+                    _paren(bin_op(
+                        "*",
+                        _paren(IfElseExpr(
+                            span=SYNTH_SPAN,
+                            condition=bin_op(
+                                "==",
+                                CallExpr(span=SYNTH_SPAN, callee=ident("type"), args=(ident(pick),)),
+                                ident(self._v_tnum),
                             ),
-                        ),
-                    ),
-                    elseif_branches=(),
-                    else_block=None,
-                )
+                            then_expr=ident(pick),
+                            elseif_branches=(),
+                            else_expr=num_lit(k1),
+                        )),
+                        num_lit(k2),
+                    )),
+                    num_lit(17),
+                )),
+                num_lit(65521),
             )
         else:
-            stmts.append(
-                CompoundAssignStmt(
-                    span=SYNTH_SPAN,
-                    op="+",
-                    target=ident(dv),
-                    value=bin_op("%", _paren(bin_op("*", ident(dv), num_lit(7))), num_lit(257)),
-                )
+            init_val = bin_op(
+                "%",
+                _paren(bin_op("+", bin_op("*", num_lit(k1), num_lit(k2)), num_lit(17))),
+                num_lit(65521),
             )
-        return Block(span=SYNTH_SPAN, statements=tuple(stmts))
+        return Block(
+            span=SYNTH_SPAN,
+            statements=(LocalAssignStmt(span=SYNTH_SPAN, names=(dv,), values=(init_val,)),),
+        )
 
     def _visit_block(self, block: Block, push_scope: bool = True) -> Block:
         if push_scope:
