@@ -213,7 +213,7 @@ class WraithRegIRBuilder:
             cursor_pc += len(rblk.raw_insts)
             blk_chaff: list[tuple[VMAInstruction, int]] = []
             if rb_i + 1 < n_rblks and rblk.raw_insts and rblk.raw_insts[-1][0] in (VMAOp.A_JMP, VMAOp.A_RET):
-                n_ch = cfg_drbg.rand_range(1, 3)
+                n_ch = cfg_drbg.rand_range(3, 8)
                 for _ in range(n_ch):
                     cop = chaff_ops[cfg_drbg.rand_range(0, len(chaff_ops))]
                     ca = cfg_drbg.rand_range(0, max_r_bound)

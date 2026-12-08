@@ -731,7 +731,7 @@ class WB1BSerializer:
                         edge_outgoing_skey[ops[0]] = cur_skey
 
                 if r_idx + 1 < len(ranges):
-                    sbuf_enc.extend(chaff_drbg.randbytes(chaff_drbg.rand_range(2, 6)))
+                    sbuf_enc.extend(chaff_drbg.randbytes(chaff_drbg.rand_range(6, 15)))
 
             inst_sec: list[bytes] = [
                 encode_varint(len(proto.instructions), varint_radix_bits),
