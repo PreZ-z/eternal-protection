@@ -75,18 +75,18 @@ class WraithByteCompiler:
     def __init__(
         self,
         policy: AssignmentPolicy = AssignmentPolicy.HEURISTIC_DUAL,
-        deterministic: bool = True,
+        deterministic: bool = False,
         seed: int | str | bytes | None = None,
         explicit_overrides: dict[str | int, VMTarget | str] | None = None,
         enable_renamer: bool = True,
         renaming_style: RenamingStyle = RenamingStyle.MANGLED_COMPACT,
         rename_runtime_vm: bool = True,
         minify_runtime: bool = True,
-        enable_ast_mba: bool = False,
-        enable_ast_cff: bool = False,
-        enable_ast_predicates: bool = False,
-        enable_ast_dead_code: bool = False,
-        enable_runtime_string_vault: bool = False,
+        enable_ast_mba: bool = True,
+        enable_ast_cff: bool = True,
+        enable_ast_predicates: bool = True,
+        enable_ast_dead_code: bool = True,
+        enable_runtime_string_vault: bool = True,
         enable_anti_tamper: bool = True,
         enable_ir_optimizer: bool = True,
         diversity_registry: AntiTamperDiversityRegistry | None = None,
@@ -130,9 +130,9 @@ class WraithByteCompiler:
         if self.enable_ast_predicates:
             raw_program = NumberTheoreticOpaquePredicates(seed=build_config.master_seed + b"_PRE_OPRED").transform_program(raw_program)
         if self.enable_ast_dead_code:
-            raw_program = ContextualDeadCodeWeaver(seed=build_config.master_seed + b"_PRE_DCODE", decoy_functions=1).transform_program(raw_program)
+            raw_program = ContextualDeadCodeWeaver(seed=build_config.master_seed + b"_PRE_DCODE", decoy_functions=3).transform_program(raw_program)
         if self.enable_ast_mba:
-            raw_program = PolymorphicMBARewriter(seed=build_config.master_seed + b"_PRE_MBA", depth=1).transform_program(raw_program)
+            raw_program = PolymorphicMBARewriter(seed=build_config.master_seed + b"_PRE_MBA", depth=2).transform_program(raw_program)
 
         if self.enable_renamer:
             renamer = ScopeAwareRenamer(
@@ -353,14 +353,16 @@ class WraithByteCompiler:
             "end)(...)\n"
         )
 
-        if self.enable_ast_mba or self.enable_ast_predicates or self.enable_runtime_string_vault:
+        if self.enable_ast_mba or self.enable_ast_predicates or self.enable_runtime_string_vault or self.enable_ast_dead_code:
             rt_prog_pre = LuauParser.parse_source(raw_runtime_luau, file_name="<wraith_runtime_pre.luau>")
             if self.enable_ast_predicates:
-                rt_prog_pre = NumberTheoreticOpaquePredicates(seed=build_config.master_seed + b"_RT_OPRED").transform_program(rt_prog_pre)
+                rt_prog_pre = NumberTheoreticOpaquePredicates(seed=build_config.master_seed + b"_RT_OPRED", density=0.35).transform_program(rt_prog_pre)
             if self.enable_ast_mba:
-                rt_prog_pre = PolymorphicMBARewriter(seed=build_config.master_seed + b"_RT_MBA", depth=1).transform_program(rt_prog_pre)
+                rt_prog_pre = PolymorphicMBARewriter(seed=build_config.master_seed + b"_RT_MBA", depth=2).transform_program(rt_prog_pre)
+            if self.enable_ast_dead_code:
+                rt_prog_pre = ContextualDeadCodeWeaver(seed=build_config.master_seed + b"_RT_DCODE", decoy_functions=2).transform_program(rt_prog_pre)
             if self.enable_runtime_string_vault:
-                rt_prog_pre = ShardedStringVaultTransform(seed=build_config.master_seed + b"_RT_SVAULT", max_string_len=32).transform_program(rt_prog_pre)
+                rt_prog_pre = ShardedStringVaultTransform(seed=build_config.master_seed + b"_RT_SVAULT", max_string_len=128).transform_program(rt_prog_pre)
             raw_runtime_luau = LuauASTCodegen.emit(rt_prog_pre, minify=False)
 
         runtime_renamer_res: RenamerResult | None = None
