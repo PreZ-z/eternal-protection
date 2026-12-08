@@ -70,8 +70,8 @@ class GuardianWitnessParams:
 @dataclass(frozen=True)
 class CompiledGuardianSuite:
     params: GuardianWitnessParams
-    vma_guardians: tuple[VMAPrototype, VMAPrototype]
-    vmb_guardians: tuple[VMBPrototype, VMBPrototype]
+    vma_guardians: tuple
+    vmb_guardians: tuple
     cap_a0: int
     cap_b1: int
     cap_a2: int
@@ -203,8 +203,30 @@ class WraithBytecodeGuardianBuilder:
         build_config: BuildDiversificationConfig,
         cipher_spec: WraithCipherSpec,
         combinator_mode: GuardianCombinatorMode | None = None,
+        vma_enabled: bool = True,
     ) -> CompiledGuardianSuite:
         params = derive_guardian_params(build_config.master_seed, cipher_spec, combinator_mode=combinator_mode)
+
+        vmb_backend = VMBCompilerBackend(
+            enable_superinstructions=True,
+            enable_type_specialization=True,
+            master_seed=build_config.master_seed,
+        )
+
+        if not vma_enabled:
+            ir_b1s = cls._compile_guardian_ir(cls._src_vmb_guard_b1_solo(params), GUARDIAN_PROTO_B1, params.guard_salt_a0)
+            ir_b3s = cls._compile_guardian_ir(cls._src_vmb_guard_b3_solo(params), GUARDIAN_PROTO_B3, params.guard_salt_b3)
+            proto_b1s = vmb_backend.compile_prototype(ir_b1s, is_guardian=True)
+            proto_b3s = vmb_backend.compile_prototype(ir_b3s, is_guardian=True)
+            return CompiledGuardianSuite(
+                params=params,
+                vma_guardians=(),
+                vmb_guardians=(proto_b1s, proto_b3s),
+                cap_a0=0,
+                cap_b1=encode_proto_capability(GUARDIAN_PROTO_B1, cipher_spec.cap_k0, cipher_spec.cap_k1),
+                cap_a2=0,
+                cap_b3=encode_proto_capability(GUARDIAN_PROTO_B3, cipher_spec.cap_k0, cipher_spec.cap_k1),
+            )
 
         ir_a0 = cls._compile_guardian_ir(cls._src_guardian_a0(params), GUARDIAN_PROTO_A0, params.guard_salt_a0)
         ir_b1 = cls._compile_guardian_ir(cls._src_guardian_b1(params), GUARDIAN_PROTO_B1, params.guard_salt_b1)
@@ -217,11 +239,6 @@ class WraithBytecodeGuardianBuilder:
             master_seed=build_config.master_seed,
             cfg_ratchet_rot=build_config.vm_a_profile.cfg_ratchet_rot,
             cfg_ratchet_add=build_config.vm_a_profile.cfg_ratchet_add,
-        )
-        vmb_backend = VMBCompilerBackend(
-            enable_superinstructions=True,
-            enable_type_specialization=True,
-            master_seed=build_config.master_seed,
         )
 
         proto_a0 = vma_backend.compile_prototype(ir_a0, is_guardian=True)
@@ -429,4 +446,148 @@ local function g_a2(fn_a0, fn_b1, fn_b3)
     return klo, khi
 end
 return g_a2
+"""
+
+    @staticmethod
+    def _src_vmb_guard_b1_solo(p: GuardianWitnessParams) -> str:
+        if p.combinator_mode == GuardianCombinatorMode.XOR_MUL_ROT:
+            ret_expr = "bit32.bxor(la, lb)"
+        elif p.combinator_mode == GuardianCombinatorMode.ADD_FEISTEL_MIX:
+            ret_expr = f"bit32.bxor(bit32.lrotate(la, {p.r0}), bit32.rrotate(lb, {p.r1}))"
+        elif p.combinator_mode == GuardianCombinatorMode.SPONGE_CASCADE:
+            ret_expr = f"bit32.bxor(bit32.lrotate(bit32.band(la + lb, 4294967295), {p.r0}), lb)"
+        else:
+            ret_expr = f"bit32.band(bit32.bxor(la, bit32.lrotate(lb, {p.r0})) + {p.p1}, 4294967295)"
+
+        return f"""
+local function g_b1_solo()
+    local v1 = {p.t1 + 7919}
+    if table and table.freeze then
+        local ro = table.freeze({{ k = 1 }})
+        local ok_r, err_r = pcall(rawset, ro, "k", 2)
+        if (not ok_r) and type(err_r) == "string" and string.find(err_r, "readonly", 1, true) ~= nil then
+            v1 = {p.t1}
+        end
+    else
+        v1 = {p.t1}
+    end
+
+    local v2 = {p.t2 + 6151}
+    if debug and debug.info and bit32 and string and table then
+        local ok_d = pcall(debug.info, 1, "ss")
+        local s_pc = debug.info(pcall, "s")
+        local s_ts = debug.info(tostring, "s")
+        local s_bx = debug.info(bit32.bxor, "s")
+        local s_ch = debug.info(string.char, "s")
+        local s_cc = debug.info(table.concat, "s")
+        if (not ok_d) and s_pc == "[C]" and s_ts == "[C]" and s_bx == "[C]" and s_ch == "[C]" and s_cc == "[C]" then
+            v2 = {p.t2}
+        end
+    end
+
+    local v3 = {p.t3 + 4999}
+    local nz = -0.0
+    if (1 / nz) < 0 and rawequal(0.0, nz) and (not rawequal({{}}, {{}})) then
+        v3 = {p.t3}
+    end
+
+    local v4 = {p.t4 + 3571}
+    local mt = {{ __index = {{ x = 77 }} }}
+    local proxy = setmetatable({{}}, mt)
+    if proxy.x == 77 and rawget(proxy, "x") == nil then
+        v4 = {p.t4}
+    end
+
+    local la = bit32.band(v1 * {p.p1} + v2 * {p.p2}, 4294967295)
+    local lb = bit32.band(v3 * {p.p3} + v4 * {p.p4}, 4294967295)
+    return {ret_expr}
+end
+return g_b1_solo
+"""
+
+    @staticmethod
+    def _src_vmb_guard_b3_solo(p: GuardianWitnessParams) -> str:
+        term_lo = (p.t9 * p.m_lo + p.c_lo) & 0xFFFFFFFF
+
+        if p.combinator_mode == GuardianCombinatorMode.XOR_MUL_ROT:
+            w1_expr = f"bit32.bxor(bit32.lrotate(w0, {p.r0}), lc)"
+            mix_expr = f"bit32.bxor(bit32.lrotate(w1, {p.r1}), bit32.rrotate(w0, {p.r2}), th)"
+            klo_expr = f"bit32.bor(bit32.bxor(bit32.lrotate(w0, {p.r3}), bit32.rrotate(w1, {p.r4}), khi, {term_lo}), 1)"
+        elif p.combinator_mode == GuardianCombinatorMode.ADD_FEISTEL_MIX:
+            w1_expr = f"bit32.bxor(bit32.band(w0 + lc, 4294967295), bit32.lrotate(lc, {p.r2}))"
+            mix_expr = f"bit32.bxor(bit32.band(bit32.lrotate(w1, {p.r1}) + th, 4294967295), bit32.rrotate(w0, {p.r3}))"
+            klo_expr = f"bit32.bor(bit32.band(bit32.bxor(bit32.rrotate(w1, {p.r4}), bit32.lrotate(khi, {p.r0})) + {term_lo}, 4294967295), 1)"
+        elif p.combinator_mode == GuardianCombinatorMode.SPONGE_CASCADE:
+            w1_expr = f"bit32.bxor(bit32.lrotate(bit32.bxor(w0, lc), {p.r1}), bit32.rrotate(w0, {p.r2}))"
+            mix_expr = f"bit32.bxor(bit32.lrotate(bit32.bxor(w1, th), {p.r3}), w0)"
+            klo_expr = f"bit32.bor(bit32.bxor(bit32.rrotate(bit32.bxor(khi, {term_lo}), {p.r4}), w1), 1)"
+        else:
+            w1_expr = f"bit32.bxor(bit32.band(bit32.lrotate(w0, {p.r1}) + lc, 4294967295), {p.p5})"
+            mix_expr = f"bit32.bxor(bit32.rrotate(w1, {p.r2}), bit32.band(w0 + th, 4294967295))"
+            klo_expr = f"bit32.bor(bit32.bxor(bit32.lrotate(khi, {p.r3}), bit32.rrotate(w0, {p.r4}), {term_lo}), 1)"
+
+        return f"""
+local function g_b3_solo(fn_b1)
+    local w0 = fn_b1()
+
+    local v5 = {p.t5 + 8191}
+    if not setfenv then
+        v5 = {p.t5}
+    else
+        local ok_s = pcall(setfenv, pcall, {{}})
+        if not ok_s then
+            v5 = {p.t5}
+        end
+    end
+
+    local v6 = {p.t6 + 5003}
+    local arr = {{ 11, 23, 37 }}
+    local ks = 0
+    local vs = 0
+    for k, v in arr do
+        ks = ks + k
+        vs = vs + v
+    end
+    if ks == 6 and vs == 71 and #arr == 3 then
+        v6 = {p.t6}
+    end
+
+    local v7 = {p.t7 + 9001}
+    local s_ref = type(0)
+    local lib_ok = (getmetatable(bit32) == nil) and (getmetatable(string) == nil) and (getmetatable(table) == nil) and rawequal(s_ref.char, string.char) and rawequal(s_ref.byte, string.byte)
+    if ((-17) // 5 == -4) and ((-17) % 5 == 3) and bit32.lrotate(305419896, 8) == 878082066 and lib_ok then
+        v7 = {p.t7}
+    end
+
+    local lc = bit32.band(v5 * {p.p5} + v6 * {p.p6} + v7 * {p.p7}, 4294967295)
+    local w1 = {w1_expr}
+
+    local v8 = {p.t8 + 11113}
+    local bf4 = buffer.create(4)
+    buffer.writeu32(bf4, 0, 2018915346)
+    local raw4 = buffer.readstring(bf4, 0, 4)
+    buffer.writeu32(bf4, 0, 0)
+    local u32 = string.unpack(">I4", raw4)
+    local vec_ok = true
+    if vector and vector.create then
+        if type(vector.create(1, 2, 3)) == "table" then
+            vec_ok = false
+        end
+    end
+    local fz_ok = true
+    if table and table.isfrozen then
+        local fb = table.isfrozen(bit32)
+        if table.isfrozen(string) ~= fb or table.isfrozen(table) ~= fb then
+            fz_ok = false
+        end
+    end
+    if u32 == 305419896 and vec_ok and fz_ok then
+        v8 = {p.t8}
+    end
+    local th = bit32.band(v8 * {p.m_hi} + {p.c_hi}, 4294967295)
+    local khi = bit32.bor({mix_expr}, 1)
+    local klo = {klo_expr}
+    return klo, khi
+end
+return g_b3_solo
 """

@@ -76,36 +76,39 @@ class IntegrityManager:
         from wraithbyte.serialization import OpaqueRuntimeLayout
         layout = OpaqueRuntimeLayout.from_seed(build_config.master_seed)
 
-        try:
-            a = build_config.vm_a_profile
-            vma_count = VMABytecodeValidator().validate_blob(
-                blob=wb1a_blob,
-                inverse_opcode_map=a.inverse_opcode_map,
-                const_xor_key=a.const_xor_key,
-                master_seed=build_config.master_seed,
-                header_order_a=layout.header_order_a,
-                known_proto_ids=known_protos,
-                const_stride=a.const_stride,
-                inst_pmix_lo=a.inst_pmix_lo,
-                inst_pmix_hi=a.inst_pmix_hi,
-                inst_imix_lo=a.inst_imix_lo,
-                inst_imix_hi=a.inst_imix_hi,
-                str_iv_lo=a.str_iv_lo,
-                str_iv_hi=a.str_iv_hi,
-                word_slice_id=a.word_slice_id,
-                section_order_id=a.section_order_id,
-                const_tags=a.const_tags,
-                pool_secret_lo=a.pool_secret_lo,
-                pool_secret_hi=a.pool_secret_hi,
-                proto_secret_root=a.proto_secret_root,
-                decoder_guard_seed=a.decoder_guard_seed,
-                cipher_spec=layout.cipher_spec,
-                cfg_ratchet_rot=a.cfg_ratchet_rot,
-                cfg_ratchet_add=a.cfg_ratchet_add,
-                pad_rot_hi=a.pad_rot_hi,
-            )
-        except VMABytecodeValidationError as exc:
-            raise ArtifactIntegrityError(f"VM-A structural validation failed: {exc}") from exc
+        if wb1a_blob:
+            try:
+                a = build_config.vm_a_profile
+                vma_count = VMABytecodeValidator().validate_blob(
+                    blob=wb1a_blob,
+                    inverse_opcode_map=a.inverse_opcode_map,
+                    const_xor_key=a.const_xor_key,
+                    master_seed=build_config.master_seed,
+                    header_order_a=layout.header_order_a,
+                    known_proto_ids=known_protos,
+                    const_stride=a.const_stride,
+                    inst_pmix_lo=a.inst_pmix_lo,
+                    inst_pmix_hi=a.inst_pmix_hi,
+                    inst_imix_lo=a.inst_imix_lo,
+                    inst_imix_hi=a.inst_imix_hi,
+                    str_iv_lo=a.str_iv_lo,
+                    str_iv_hi=a.str_iv_hi,
+                    word_slice_id=a.word_slice_id,
+                    section_order_id=a.section_order_id,
+                    const_tags=a.const_tags,
+                    pool_secret_lo=a.pool_secret_lo,
+                    pool_secret_hi=a.pool_secret_hi,
+                    proto_secret_root=a.proto_secret_root,
+                    decoder_guard_seed=a.decoder_guard_seed,
+                    cipher_spec=layout.cipher_spec,
+                    cfg_ratchet_rot=a.cfg_ratchet_rot,
+                    cfg_ratchet_add=a.cfg_ratchet_add,
+                    pad_rot_hi=a.pad_rot_hi,
+                )
+            except VMABytecodeValidationError as exc:
+                raise ArtifactIntegrityError(f"VM-A structural validation failed: {exc}") from exc
+        else:
+            vma_count = 0
 
         try:
             bp = build_config.vm_b_profile

@@ -193,6 +193,8 @@ class WraithByteCompiler:
         opaque_layout = OpaqueRuntimeLayout.from_seed(build_config.master_seed)
         cspec = opaque_layout.cipher_spec or WraithCipherSpec.from_seed(build_config.master_seed)
 
+        has_user_vma = bool(user_vma_protos)
+
         anti_tamper_report: AntiTamperBuildReport | None = None
         if self.enable_anti_tamper:
             anti_tamper_report = PolymorphicAntiTamperGenerator.generate_verified(
@@ -206,6 +208,7 @@ class WraithByteCompiler:
                 build_config,
                 cspec,
                 combinator_mode=anti_tamper_report.plan.guardian_mode,
+                vma_enabled=has_user_vma,
             )
             serialized_vma_protos = list(guardian_suite.vma_guardians) + user_vma_protos
             serialized_vmb_protos = list(guardian_suite.vmb_guardians) + user_vmb_protos
@@ -215,36 +218,42 @@ class WraithByteCompiler:
             serialized_vmb_protos = list(user_vmb_protos)
             env_keys = (0, 0)
 
-        wb1a_blob = WB1ASerializer.serialize(
-            prototypes=serialized_vma_protos,
-            opcode_map=a.opcode_map,
-            layout_id=a.layout_permutation_id,
-            key_seed_salt=a.key_seed_salt,
-            const_xor_key=a.const_xor_key,
-            master_seed=build_config.master_seed,
-            header_order_a=opaque_layout.header_order_a,
-            opcode_aliases=a.opcode_aliases,
-            handler_shuffle=a.handler_shuffle,
-            const_stride=a.const_stride,
-            inst_pmix_lo=a.inst_pmix_lo,
-            inst_pmix_hi=a.inst_pmix_hi,
-            inst_imix_lo=a.inst_imix_lo,
-            inst_imix_hi=a.inst_imix_hi,
-            str_iv_lo=a.str_iv_lo,
-            str_iv_hi=a.str_iv_hi,
-            word_slice_id=a.word_slice_id,
-            section_order_id=a.section_order_id,
-            const_tags=a.const_tags,
-            pool_secret_lo=a.pool_secret_lo,
-            pool_secret_hi=a.pool_secret_hi,
-            proto_secret_root=a.proto_secret_root,
-            decoder_guard_seed=a.decoder_guard_seed,
-            cipher_spec=cspec,
-            cfg_ratchet_rot=a.cfg_ratchet_rot,
-            cfg_ratchet_add=a.cfg_ratchet_add,
-            pad_rot_hi=a.pad_rot_hi,
-            env_keys=env_keys,
-        )
+        has_vma = bool(serialized_vma_protos)
+        has_vmb = bool(serialized_vmb_protos)
+
+        if has_vma:
+            wb1a_blob = WB1ASerializer.serialize(
+                prototypes=serialized_vma_protos,
+                opcode_map=a.opcode_map,
+                layout_id=a.layout_permutation_id,
+                key_seed_salt=a.key_seed_salt,
+                const_xor_key=a.const_xor_key,
+                master_seed=build_config.master_seed,
+                header_order_a=opaque_layout.header_order_a,
+                opcode_aliases=a.opcode_aliases,
+                handler_shuffle=a.handler_shuffle,
+                const_stride=a.const_stride,
+                inst_pmix_lo=a.inst_pmix_lo,
+                inst_pmix_hi=a.inst_pmix_hi,
+                inst_imix_lo=a.inst_imix_lo,
+                inst_imix_hi=a.inst_imix_hi,
+                str_iv_lo=a.str_iv_lo,
+                str_iv_hi=a.str_iv_hi,
+                word_slice_id=a.word_slice_id,
+                section_order_id=a.section_order_id,
+                const_tags=a.const_tags,
+                pool_secret_lo=a.pool_secret_lo,
+                pool_secret_hi=a.pool_secret_hi,
+                proto_secret_root=a.proto_secret_root,
+                decoder_guard_seed=a.decoder_guard_seed,
+                cipher_spec=cspec,
+                cfg_ratchet_rot=a.cfg_ratchet_rot,
+                cfg_ratchet_add=a.cfg_ratchet_add,
+                pad_rot_hi=a.pad_rot_hi,
+                env_keys=env_keys,
+            )
+        else:
+            wb1a_blob = b""
 
         wb1b_blob = WB1BSerializer.serialize(
             prototypes=serialized_vmb_protos,
@@ -285,14 +294,18 @@ class WraithByteCompiler:
             header_order_b=opaque_layout.header_order_b,
         )
 
-        wb1a_full = meta_block.raw_bytes + wb1a_blob
-        wb1a_hash = compute_blob_hash(wb1a_full, cspec.blob_hash_init, cspec.blob_hash_rot)
-        wb1a_for_b85 = apply_outer_xor(
-            wb1a_full,
-            opaque_layout.outer_xor_iv_a,
-            opaque_layout.outer_xor_mult_a,
-            opaque_layout.outer_xor_add_a,
-        )
+        if has_vma:
+            wb1a_full = meta_block.raw_bytes + wb1a_blob
+            wb1a_hash = compute_blob_hash(wb1a_full, cspec.blob_hash_init, cspec.blob_hash_rot)
+            wb1a_for_b85 = apply_outer_xor(
+                wb1a_full,
+                opaque_layout.outer_xor_iv_a,
+                opaque_layout.outer_xor_mult_a,
+                opaque_layout.outer_xor_add_a,
+            )
+        else:
+            wb1a_hash = 0
+            wb1a_for_b85 = b""
 
         wb1b_full = meta_block.raw_bytes + wb1b_blob
         wb1b_hash = compute_blob_hash(wb1b_full, cspec.blob_hash_init, cspec.blob_hash_rot)
@@ -318,13 +331,16 @@ class WraithByteCompiler:
             expect_guardians=self.enable_anti_tamper,
             anti_tamper_report=anti_tamper_report,
         )
-        vma_runtime_luau = VMARuntimeGenerator.generate_luau_runtime(
-            profile=build_config.vm_a_profile,
-            wb1a_blob=wb1a_for_b85,
-            layout=opaque_layout,
-            blob_hash=wb1a_hash,
-            meta_block=meta_block,
-        )
+        if has_vma:
+            vma_runtime_luau = VMARuntimeGenerator.generate_luau_runtime(
+                profile=build_config.vm_a_profile,
+                wb1a_blob=wb1a_for_b85,
+                layout=opaque_layout,
+                blob_hash=wb1a_hash,
+                meta_block=meta_block,
+            )
+        else:
+            vma_runtime_luau = ""
         vmb_runtime_luau = VMBRuntimeGenerator.generate_luau_runtime(
             profile=build_config.vm_b_profile,
             wb1b_blob=wb1b_for_b85,
@@ -340,6 +356,7 @@ class WraithByteCompiler:
             entry_func_id=ir_module.entry_func_id,
             layout=opaque_layout,
             expect_guardians=self.enable_anti_tamper,
+            has_vma=has_vma,
         )
 
         native_section = f"{native_runtime_luau}\n" if native_runtime_luau else ""

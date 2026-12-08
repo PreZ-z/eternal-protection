@@ -1243,6 +1243,7 @@ end
         entry_func_id: int,
         layout: OpaqueRuntimeLayout,
         expect_guardians: bool = True,
+        has_vma: bool = True,
     ) -> str:
         t_tag = layout.tuple_tag_key
         t_len = layout.tuple_len_key
@@ -1260,7 +1261,8 @@ end
 
         guardian_boot = ""
         if expect_guardians:
-            guardian_boot = f"""
+            if has_vma:
+                guardian_boot = f"""
 if vma_has_proto({cap_a2}) and vma_has_proto({cap_a0}) and vmb_has_proto({cap_b1}) and vmb_has_proto({cap_b3}) then
     local _ga2 = Bridge[3]({cap_a2}, {{}}, {{}}, {{}}, 0)
     local _ga0 = Bridge[3]({cap_a0}, {{}}, {{}}, {{}}, 0)
@@ -1269,6 +1271,20 @@ if vma_has_proto({cap_a2}) and vma_has_proto({cap_a0}) and vmb_has_proto({cap_b1
     local _ok_g, _wlo, _whi = _wb_pcall(_ga2, _ga0, _gb1, _gb3)
     VMA_PROTOS[{cap_a0}] = nil
     VMA_PROTOS[{cap_a2}] = nil
+    VMB_PROTOS[{cap_b1}] = nil
+    VMB_PROTOS[{cap_b3}] = nil
+    if _ok_g and _wb_type(_wlo) == _wb_str_num and _wb_type(_whi) == _wb_str_num and (_wlo ~= 0 or _whi ~= 0) then
+        _wb_env_lo = _wb_band(_wlo, 4294967295)
+        _wb_env_hi = _wb_band(_whi, 4294967295)
+    end
+end
+"""
+            else:
+                guardian_boot = f"""
+if vmb_has_proto({cap_b1}) and vmb_has_proto({cap_b3}) then
+    local _gb1 = Bridge[3]({cap_b1}, {{}}, {{}}, {{}}, 0)
+    local _gb3 = Bridge[3]({cap_b3}, {{}}, {{}}, {{}}, 0)
+    local _ok_g, _wlo, _whi = _wb_pcall(_gb3, _gb1)
     VMB_PROTOS[{cap_b1}] = nil
     VMB_PROTOS[{cap_b3}] = nil
     if _ok_g and _wb_type(_wlo) == _wb_str_num and _wb_type(_whi) == _wb_str_num and (_wlo ~= 0 or _whi ~= 0) then
@@ -1411,14 +1427,14 @@ local function _wb_bind_upvals(udescs, eff_lo, eff_hi, parent_slots, parent_cell
 end
 
 Bridge[3] = function(cap_id, parent_slots, parent_cells, parent_upvals, slot_bias)
-    local proto_a = vma_get_proto(cap_id)
+    {"" if not has_vma else f"""local proto_a = vma_get_proto(cap_id)
     if proto_a then
         local eff_lo, eff_hi = _wb_eff_pk(proto_a[{pa[11]}], proto_a[{pa[12]}], proto_a[{pa[16]}])
         local bound = _wb_bind_upvals(proto_a[{pa_upv}], eff_lo, eff_hi, parent_slots, parent_cells, parent_upvals, slot_bias)
         return function(...)
             return vma_execute(proto_a, bound, H_ENV, Bridge, ...)
         end
-    end
+    end"""}
     local proto_b = vmb_get_proto(cap_id)
     if proto_b then
         local eff_lo, eff_hi = _wb_eff_pk(proto_b[{pb[11]}], proto_b[{pb[12]}], proto_b[{pb[16]}])
@@ -1440,7 +1456,7 @@ Bridge[3] = function(cap_id, parent_slots, parent_cells, parent_upvals, slot_bia
 end
 _wb_freeze_tbl(Bridge)
 
-vma_decode_blob(WB1A_B85)
+{"vma_decode_blob(WB1A_B85)" if has_vma else ""}
 vmb_decode_blob(WB1B_B85)
 {guardian_boot}
 {entry_seq}
