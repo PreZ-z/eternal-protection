@@ -193,8 +193,6 @@ class WraithByteCompiler:
         opaque_layout = OpaqueRuntimeLayout.from_seed(build_config.master_seed)
         cspec = opaque_layout.cipher_spec or WraithCipherSpec.from_seed(build_config.master_seed)
 
-        has_user_vma = bool(user_vma_protos)
-
         anti_tamper_report: AntiTamperBuildReport | None = None
         if self.enable_anti_tamper:
             anti_tamper_report = PolymorphicAntiTamperGenerator.generate_verified(
@@ -208,7 +206,7 @@ class WraithByteCompiler:
                 build_config,
                 cspec,
                 combinator_mode=anti_tamper_report.plan.guardian_mode,
-                vma_enabled=has_user_vma,
+                vma_enabled=True,
             )
             serialized_vma_protos = list(guardian_suite.vma_guardians) + user_vma_protos
             serialized_vmb_protos = list(guardian_suite.vmb_guardians) + user_vmb_protos
