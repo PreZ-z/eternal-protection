@@ -86,7 +86,7 @@ class WraithByteCompiler:
         enable_ast_cff: bool = True,
         enable_ast_predicates: bool = True,
         enable_ast_dead_code: bool = True,
-        enable_runtime_string_vault: bool = True,
+        enable_runtime_string_vault: bool = False,
         enable_anti_tamper: bool = True,
         enable_ir_optimizer: bool = True,
         diversity_registry: AntiTamperDiversityRegistry | None = None,
@@ -353,18 +353,9 @@ class WraithByteCompiler:
             "end)(...)\n"
         )
 
-        if self.enable_ast_mba or self.enable_ast_predicates or self.enable_runtime_string_vault or self.enable_ast_dead_code or self.enable_ast_cff:
+        if self.enable_runtime_string_vault:
             rt_prog_pre = LuauParser.parse_source(raw_runtime_luau, file_name="<wraith_runtime_pre.luau>")
-            if self.enable_ast_cff:
-                rt_prog_pre = AffineControlFlowFlattener(seed=build_config.master_seed + b"_RT_CFF").transform_program(rt_prog_pre)
-            if self.enable_ast_predicates:
-                rt_prog_pre = NumberTheoreticOpaquePredicates(seed=build_config.master_seed + b"_RT_OPRED", density=0.35).transform_program(rt_prog_pre)
-            if self.enable_ast_mba:
-                rt_prog_pre = PolymorphicMBARewriter(seed=build_config.master_seed + b"_RT_MBA", depth=2).transform_program(rt_prog_pre)
-            if self.enable_ast_dead_code:
-                rt_prog_pre = ContextualDeadCodeWeaver(seed=build_config.master_seed + b"_RT_DCODE", decoy_functions=2).transform_program(rt_prog_pre)
-            if self.enable_runtime_string_vault:
-                rt_prog_pre = ShardedStringVaultTransform(seed=build_config.master_seed + b"_RT_SVAULT", max_string_len=128).transform_program(rt_prog_pre)
+            rt_prog_pre = ShardedStringVaultTransform(seed=build_config.master_seed + b"_RT_SVAULT", max_string_len=48).transform_program(rt_prog_pre)
             raw_runtime_luau = LuauASTCodegen.emit(rt_prog_pre, minify=False)
 
         runtime_renamer_res: RenamerResult | None = None
