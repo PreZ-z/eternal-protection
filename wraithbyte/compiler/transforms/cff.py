@@ -150,25 +150,19 @@ class AffineControlFlowFlattener:
         return [init_s, loop_stmt]
 
     def _build_bst_dispatch(self, state_var: str, sorted_clauses: list[tuple[int, Block]]) -> Stmt:
-        if len(sorted_clauses) == 1:
-            st_val, blk = sorted_clauses[0]
-            return IfStmt(
+        first_st, first_blk = sorted_clauses[0]
+        elseif_branches = tuple(
+            IfBranch(
                 span=SYNTH_SPAN,
                 condition=bin_op("==", ident(state_var), num_lit(st_val, self.drbg, True)),
-                then_block=blk,
-                elseif_branches=(),
-                else_block=Block(span=SYNTH_SPAN, statements=(BreakStmt(span=SYNTH_SPAN),)),
+                body=blk,
             )
-
-        mid = len(sorted_clauses) // 2
-        pivot_state = sorted_clauses[mid][0]
-        left_stmt = self._build_bst_dispatch(state_var, sorted_clauses[:mid])
-        right_stmt = self._build_bst_dispatch(state_var, sorted_clauses[mid:])
-
+            for st_val, blk in sorted_clauses[1:]
+        )
         return IfStmt(
             span=SYNTH_SPAN,
-            condition=bin_op("<", ident(state_var), num_lit(pivot_state, self.drbg, True)),
-            then_block=Block(span=SYNTH_SPAN, statements=(left_stmt,)),
-            elseif_branches=(),
-            else_block=Block(span=SYNTH_SPAN, statements=(right_stmt,)),
+            condition=bin_op("==", ident(state_var), num_lit(first_st, self.drbg, True)),
+            then_block=first_blk,
+            elseif_branches=elseif_branches,
+            else_block=Block(span=SYNTH_SPAN, statements=(BreakStmt(span=SYNTH_SPAN),)),
         )

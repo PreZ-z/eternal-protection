@@ -127,12 +127,12 @@ class WraithByteCompiler:
 
         if self.enable_ast_dead_code:
             raw_program = ContextualDeadCodeWeaver(seed=build_config.master_seed + b"_PRE_DCODE", decoy_functions=1).transform_program(raw_program)
-        if self.enable_ast_cff:
-            raw_program = AffineControlFlowFlattener(seed=build_config.master_seed + b"_PRE_CFF").transform_program(raw_program)
-        if self.enable_ast_predicates:
-            raw_program = NumberTheoreticOpaquePredicates(seed=build_config.master_seed + b"_PRE_OPRED", density=0.5).transform_program(raw_program)
         if self.enable_ast_mba:
             raw_program = PolymorphicMBARewriter(seed=build_config.master_seed + b"_PRE_MBA", depth=2).transform_program(raw_program)
+        if self.enable_ast_cff:
+            raw_program = AffineControlFlowFlattener(seed=build_config.master_seed + b"_PRE_CFF", min_run_length=6).transform_program(raw_program)
+        if self.enable_ast_predicates:
+            raw_program = NumberTheoreticOpaquePredicates(seed=build_config.master_seed + b"_PRE_OPRED", density=0.3).transform_program(raw_program)
 
         if self.enable_renamer:
             renamer = ScopeAwareRenamer(

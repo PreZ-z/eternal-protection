@@ -8,7 +8,7 @@ from flask import Flask, request, jsonify, Response
 
 app = Flask(__name__)
 
-MAX_SOURCE_CHARS = 60_000
+MAX_SOURCE_CHARS = 20_000
 
 HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -181,8 +181,10 @@ def obfuscate():
         from wraithbyte.compiler.pipeline import WraithByteCompiler
         compiler = WraithByteCompiler(
             seed=seed_int,
-            enable_ast_cff=False,
-            enable_ast_predicates=False,
+            enable_ast_cff=True,
+            enable_ast_predicates=True,
+            enable_ast_mba=False,
+            enable_ast_dead_code=False,
         )
         result = compiler.compile(source)
         elapsed_ms = int((time.time() - t0) * 1000)
