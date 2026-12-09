@@ -1,0 +1,4 @@
+api/obfuscate.ts
+public/
+node_modules/
+dist/
