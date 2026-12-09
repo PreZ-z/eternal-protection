@@ -179,7 +179,11 @@ def obfuscate():
     t0 = time.time()
     try:
         from wraithbyte.compiler.pipeline import WraithByteCompiler
-        compiler = WraithByteCompiler(seed=seed_int)
+        compiler = WraithByteCompiler(
+            seed=seed_int,
+            enable_ast_cff=False,
+            enable_ast_predicates=False,
+        )
         result = compiler.compile(source)
         elapsed_ms = int((time.time() - t0) * 1000)
         output = result.luau_code
